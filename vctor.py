@@ -6,6 +6,7 @@ import os
 import jieba
 from dotenv import load_dotenv
 from bm25_score import hybrid_search
+from raglog import log, step
 load_dotenv()
 
 # 整个进程共用一份 Knolege。这么写有两个后果，都必须知道：
@@ -102,16 +103,24 @@ class vctor_story_search(object):
         传分词不传原文：那份分词入库时就有、bm25.pkl 里存着，
         BM25Calculator 直接用，省掉每题 0.67 s 的重复切词（分数逐条不变）。
         """
-        res=self.hybrid_search_two(query,k=k)
-        vector_res = res[0]
-        bm25_res= res[-1]
-        final_result = hybrid_search(
-            vector_res=vector_res,
-            bm25_res=bm25_res,
-            corpus_tokens=self.kno.bm25_corpus,
-            query=query,
-            k=k,
-        )
+        with step("检索"):
+            res=self.hybrid_search_two(query,k=k)
+            vector_res = res[0]
+            bm25_res= res[-1]
+            final_result = hybrid_search(
+                vector_res=vector_res,
+                bm25_res=bm25_res,
+                corpus_tokens=self.kno.bm25_corpus,
+                query=query,
+                k=k,
+            )
+        # 记「问了什么、召回了几条、最相关的是哪一页」——出问题时靠这三样回溯
+        if final_result:
+            top = final_result[0]["metadata"]
+            log.info("query=%s 返回=%d top1=%s p%s",
+                     query, len(final_result), top.get("source"), top.get("page_number"))
+        else:
+            log.warning("query=%s 返回 0 条", query)
         return final_result
 
 if __name__=="__main__":
