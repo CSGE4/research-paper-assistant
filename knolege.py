@@ -15,6 +15,9 @@ from md5_saved import *
 from langchain_experimental.text_splitter import SemanticChunker
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.embeddings import DashScopeEmbeddings
+# 语言判断放在 lang.py：入库（这里）和查询（tool_5）都要用同一套判断，
+# 各写一份迟早会不一致。lang.py 只依赖 re，不会有循环导入。
+from lang import chunk_language
 load_dotenv()
 
 # 本文件是「入库链」的全部实现：一份 PDF 进来，最后写成六个地方。
@@ -30,13 +33,37 @@ load_dotenv()
 
 
 class Knolege:
+    # ---- 全进程共享的两份状态，都故意放在【类】上而不是实例上 ----
+    #
+    # 原因很具体：项目里同时存在两个 Knolege 实例——
+    #   vctor.py:15   global_knowledge = Knolege()          进程级一个，检索用
+    #   web.py:265    session_state["service"] = Knolege()  每个浏览器会话一个，上传/删除用
+    #
+    # 放实例上时，上传更新的是自己那份，检索那份永远是旧的，而且不报错、不崩，
+    # 只是结果不对。实测过 BM25 这一份：新论文入库后检索侧块数 727→727（没变），
+    # 用新词查 BM25 得分 0.000；重启之后才变成 10.843。
+    #
+    # 代价：所有写这两份状态的地方必须写 Knolege.xxx = ...，
+    # 写成 self.xxx = ... 会创建实例属性、把类属性遮住，等于又变回各存一份。
+    # 下面 4 个方法（load_cache / build_bm25 / delete_file / chunk_lang_table）
+    # 都已经照这个改了。
+
+    # 块语言表的缓存，见 chunk_lang_table()
+    _lang_cache = None
+
+    # BM25 索引。bm25_corpus 是每块的分词结果，和 bm25_chunk_source 一一对应。
+    bm25 = None
+    bm25_corpus = []
+    bm25_chunk_source = []
+    # 是否已经从 bm25.pkl 读过。每进程只读一次，后面新开的会话不再重读、不再重建索引。
+    _bm25_ready = False
+
     def __init__(self):
         # 顺序有讲究：先把 BM25 索引读进来（load_cache），
         # 再建 embedding 客户端和 Chroma——因为 bm25.pkl 只是本地文件，最快，
         # 而 Chroma 打开要扫目录，放后面可以让前面的失败更早暴露。
-        self.bm25=None
-        self.bm25_corpus=[]
-        self.bm25_chunk_source=[]
+        # 注意这里不再有 self.bm25 = None 之类的初始化：那三份是类属性，
+        # 由 load_cache 统管，见类顶部那段注释。
         self.load_cache()
         self.embeddings = DashScopeEmbeddings(
             model="text-embedding-v4",
@@ -78,19 +105,30 @@ class Knolege:
         pkl 里只存分词结果和每块的来源信息，不存 BM25Okapi 对象本身——
         那个对象带引用，换 Python 版本可能读不出来；分词结果是纯数据，一直能读。
         """
+        if Knolege._bm25_ready:
+            # 本进程已经读过一次，后面新开的会话直接复用，不再读文件、不再重建索引
+            return
         if os.path.exists(config.bm25_cache):
             with open(config.bm25_cache, "rb") as f:
                 data=pickle.load(f)
-                self.bm25_corpus=data["tokens"]
-                self.bm25_chunk_source=data["source"]
-                self.bm25 = BM25Okapi(self.bm25_corpus)
+                Knolege.bm25_corpus=data["tokens"]
+                Knolege.bm25_chunk_source=data["source"]
+                # 空语料时 BM25Okapi 会除零，显式保留 None
+                if Knolege.bm25_corpus:
+                    Knolege.bm25 = BM25Okapi(Knolege.bm25_corpus)
+                else:
+                    Knolege.bm25 = None
         else:
             # 首次启动，初始化空
-            self.bm25 = None
-            self.bm25_corpus = []
-            self.bm25_chunk_source = []
+            Knolege.bm25 = None
+            Knolege.bm25_corpus = []
+            Knolege.bm25_chunk_source = []
+        Knolege._bm25_ready = True
     def build_bm25(self,new_texts,filename,page_nums):
         """把新入库的块追加进 BM25，然后整份重建索引。
+
+        写的是类属性（Knolege.xxx），所以检索用的那个实例立刻就能看到新块。
+        写成 self.xxx 会创建实例属性把类属性遮住，等于又退回各存一份。
 
         rank_bm25 不支持增量添加，所以只能"老语料 + 新语料"一起重建。
         6 篇论文、727 个块重建一次是毫秒级，等语料上到几千块就得考虑换方案。
@@ -101,11 +139,11 @@ class Knolege:
             {"source": filename, "page_number": page_nums[idx]}
             for idx in range(len(new_texts))
         ]
-        self.bm25_chunk_source.extend(new_meta)
-        self.bm25_corpus.extend(new_tokens)
-        self.bm25 = BM25Okapi(self.bm25_corpus)
+        Knolege.bm25_chunk_source.extend(new_meta)
+        Knolege.bm25_corpus.extend(new_tokens)
+        Knolege.bm25 = BM25Okapi(Knolege.bm25_corpus)
         with open(config.bm25_cache, "wb") as f:
-            pickle.dump({"tokens": self.bm25_corpus,"source":self.bm25_chunk_source}, f)
+            pickle.dump({"tokens": Knolege.bm25_corpus,"source":Knolege.bm25_chunk_source}, f)
 
     def _load_summary(self):
         """从json加载历史文档向量，仅在__init__执行"""
@@ -300,6 +338,30 @@ class Knolege:
         file_pdf_doc.close()
         return data
 
+    def chunk_lang_table(self):
+        """每个块的语言标签：{块id: "中文"/"英文"/None}，全进程缓存一份。
+
+        返回原始表而不是聚合后的占比，因为唯一的消费方 tool_5.plan_queries
+        要的就是原始表——它内部会调 lang.corpus_langs 聚合，还会看「未知块占比」
+        来决定要不要退化成只查原语言。缓存这一层只负责别重复读 chroma。
+
+        懒惰计算：第一次查询时读一次，之后读内存。
+        块有增删时直接置空 Knolege._lang_cache（见 _save_to_all_db / delete_file 结尾），
+        下次访问重算。
+
+        不做增量加减是有意的：重传同一篇时块 id 相同会被覆盖，增量计数会加两遍；
+        delete_file 删除时没人减；上传中途失败会留下残值。三种漂移都是静默的
+        （数字错了但不报错），而「从头重算」天然正确，代价只是上传后多几毫秒。
+
+        实测 727 块：取 metadata 约 7.8 ms；聚合（corpus_langs）另算 0.03 ms，
+        放在 plan_queries 里每次查询做也不影响，所以这里只缓存表、不缓存聚合结果。
+        """
+        if Knolege._lang_cache is None:
+            data = self.chroma.get(include=["metadatas"])
+            Knolege._lang_cache = {i: (m or {}).get("language")
+                                   for i, m in zip(data["ids"], data["metadatas"])}
+        return Knolege._lang_cache
+
     def _save_to_all_db(self,filename:str,data,page_embedding,str_hashlib):
         """公共入库：Chroma、摘要、md5、embeddings_dict、bm25统一写入"""
         metadata_list = []
@@ -312,11 +374,12 @@ class Knolege:
             text_chunks = self.get_final_chunks(data_text)
             all_chunks.extend(text_chunks)
             page_nums.extend([data_no]*len(text_chunks))
-            for chunk_idx, _ in enumerate(text_chunks):
+            for chunk_idx, chunk in enumerate(text_chunks):
                 metadata_list.append({
                     "source": filename,
                     "create_time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                     "page_number": data_no,
+                    "language":chunk_language(chunk)
                 })
                 # id 用"文件名_第几页_第几块"拼出来，是【确定性】的。
                 # 好处：同一篇重传时 add_texts 会覆盖同名 id，而不是插进第二份；
@@ -342,6 +405,9 @@ class Knolege:
         save_md5(str_hashlib,filename)
         self.embeddings_dict[filename] = page_embedding
         self._save_embedding_store()
+        # 库里多了一篇，块语言表作废，下次查询时重算。
+        # 直接改类属性：别的实例（检索用的那个单例）下一问就会跟着重算。
+        Knolege._lang_cache = None
         return True, None, filename  # (入库是否成功，旧的文件名，新的文件名)
     def upload_str_pdf(self,base64_str:str,filename:str):
         """上传入口：从 base64 到"决定这篇该怎么处理"，中间不做任何入库写入。
@@ -478,11 +544,12 @@ class Knolege:
         old_chroma_data=self.chroma.get(where={"source":filename})
         self.chroma.delete(where={"source":filename})
         #4.bm25模型
+        # 写的是类属性，所以检索实例立刻看不到这篇的块了。
         # BM25 那两份列表是并行的（第 i 个 token 列表对应第 i 个来源），
         # 所以必须同时按同一个条件过滤，只删一边会导致页码全部错位。
         new_corpus = []
         new_source = []
-        for token, src in zip(self.bm25_corpus, self.bm25_chunk_source):
+        for token, src in zip(Knolege.bm25_corpus, Knolege.bm25_chunk_source):
             # src 是 {"source":名字, "page_number":页码} 这个字典，
             # 要取 "source" 才能跟文件名字符串比较。
             # 早期这里直接写成 src != filename，等于拿字典跟字符串比，
@@ -490,18 +557,21 @@ class Knolege:
             if src["source"] != filename:
                 new_corpus.append(token)
                 new_source.append(src)
-        self.bm25_corpus = new_corpus
-        self.bm25_chunk_source = new_source
-        if len(self.bm25_corpus) > 0:
-            self.bm25 = BM25Okapi(self.bm25_corpus)
+        Knolege.bm25_corpus = new_corpus
+        Knolege.bm25_chunk_source = new_source
+        if len(Knolege.bm25_corpus) > 0:
+            Knolege.bm25 = BM25Okapi(Knolege.bm25_corpus)
         else:
-            self.bm25 = None
+            Knolege.bm25 = None
         with open(config.bm25_cache, "wb") as f:
-            pickle.dump({"tokens": self.bm25_corpus,"source":self.bm25_chunk_source}, f)
+            pickle.dump({"tokens": Knolege.bm25_corpus,"source":Knolege.bm25_chunk_source}, f)
         #5.md5文件
         remove_md5_by_filename(filename)
         #6.结构化结果文件
         self._drop_structured_info(filename)
+        # 库里少了一篇，块语言表作废，下次查询时重算。
+        # 直接改类属性：别的实例（检索用的那个单例）下一问就会跟着重算。
+        Knolege._lang_cache = None
         return val_embedding,val_summary,old_chroma_data,self.chroma.get(where={"source":filename})
 
 if __name__=="__main__":

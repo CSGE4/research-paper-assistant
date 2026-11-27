@@ -1,5 +1,5 @@
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 import jieba
 """该混合检索的权重值取 0.20，由 37 题验证集扫描得出（α 从 0.10 到 0.80）。
 实测结果：α 从 0.10 加到 0.80，MRR 由 0.603 降到 0.485；0.10~0.40 区间差异在 0.02 量级的噪声内，
@@ -23,13 +23,23 @@ class BM25Calculator:
       knolege.py 里那个 BM25Okapi 是拿【全部语料】建索引的，语料一变就得重建，
       而且 get_scores 返回的是"整个查询对每一篇文档"的分数向量，没法单独算某一条候选。
       这里要的是：给定查询和【一条候选块】，算出它的绝对分，才能跟向量分加权。
-      所以另写一个，索引在 hybrid_search 里现建一次，只服务这一次查询。
+      所以另写一个，索引每次查询从【现成的分词结果】建一次（约 40 ms）。
     """
 
-    def __init__(self, docs):
-        # 全部语料分词。jieba 对英文按空格切，对中文才真正分词；
-        # 语料是英文论文，所以这一层主要是把大小写、标点规整掉。
-        self.docs = [[word.lower() for word in jieba.lcut(doc)] for doc in docs]  # 分词
+    def __init__(self, token_lists):
+        # 这里必须是「已经分好的词」。传原文进来不会报错——字符串是可迭代的，
+        # 会被按字符切开，算出来的分数看着像模像样但全错。所以显式挡一下。
+        if token_lists and isinstance(token_lists[0], str):
+            raise TypeError("BM25Calculator 要的是分词结果 list[list[str]]，不是原文；"
+                            "原文请先 jieba.lcut")
+        # 否则不再 jieba：库里 bm25.pkl 存的就是这 727 块的分词结果，
+        # 再切一遍纯属重复劳动——实测那份重复工作要 0.67 s，占检索延迟的一半以上。
+        # 大小写在这里统一压平，和原来「切完再 lower」的处理完全一致；
+        # 已验证两条路径建出的 idf 表逐条相同（11446 条），avgdl 相同，所以分数不差。
+        self.docs = [[word.lower() for word in one] for one in token_lists]
+        # 原文 → 分词结果。get_score 拿到的候选是原文，靠这张表免掉再切一次；
+        # jieba 只切分、不丢字符，所以 "".join(词) 就是原文（727/727 验过）。
+        self.tokens_by_text = {"".join(one): low for one, low in zip(token_lists, self.docs)}
         self.N = len(self.docs)  # 总文档数
         self.avgdl = sum(len(d) for d in self.docs) / self.N if self.N else 1  # 平均文档长度
         self.df = self._compute_df()  # 词频：多少文档包含该词
@@ -67,11 +77,13 @@ class BM25Calculator:
     def get_score(self, query, doc_text):
         """计算 1个查询 对 1个文档 的真实BM25分数
 
-        这里会重新对 doc_text 分一次词，虽然 __init__ 里已经切过。
-        多花这点时间换的是"能对任意传入的文本算分"，不管是语料里的还是临时拼的。
+        doc_text 一般是库里的块原文，直接查 __init__ 建好的表，不再切词；
+        查不到（临时拼的文本）才退回现场切，保证这个函数对任意文本都成立。
         """
         query_words = [word.lower() for word in jieba.lcut(query)]
-        doc_words = [word.lower() for word in jieba.lcut(doc_text)]
+        doc_words = self.tokens_by_text.get(doc_text)
+        if doc_words is None:
+            doc_words = [word.lower() for word in jieba.lcut(doc_text)]
         doc_len = len(doc_words)
         tf = Counter(doc_words)
 
@@ -88,24 +100,22 @@ class BM25Calculator:
         return score
 
 
-def hybrid_search(vector_res, bm25_res, all_doc_texts, query, k=8, alpha=0.20):
+def hybrid_search(vector_res, bm25_res, corpus_tokens, query, k=8, alpha=0.20):
     """
     适配真实数据的混合检索：向量检索 + BM25精准加权
     :param vector_res: 向量结果：列表 -> [(Document, score), ...]
     :param bm25_res: BM25结果：列表 -> [{"text": str, "bm25_score": float, "metadata": dict}, ...]
-    :param all_doc_texts: 所有文档原文（用于BM25算分）
+    :param corpus_tokens: 全库分词结果（Knolege.bm25_corpus），用于算 idf
     :param query: 用户查询问题
     :param k: 返回topk条结果
     :param alpha: BM25权重（0~1，越大越依赖关键词）
     :return: list[dict] 排序后的结果，包含text、分数、metadata溯源
     """
-    from collections import defaultdict
-    import math
 
-    # 1. 初始化BM25算分器（你要求：重新计算bm25分数，不直接复用bm25_res里的bm25_score）
-    # 代价是每次查询都要把全部块重新分词一遍，这是目前检索延迟的主要来源之一；
-    # 好处是分数在同一套 idf 下可比，不会因为两次查询的语料不同而漂移。
-    bm25 = BM25Calculator(all_doc_texts)
+    # 1. 初始化BM25算分器（不直接复用 bm25_res 里的 bm25_score：那是 Okapi 的分数，
+    #    量纲不同，压不到同一套 sigmoid 锚点上）。
+    # 分词结果直接用库里现成的，所以这一步只剩建 df/idf 表，约 40 ms。
+    bm25 = BM25Calculator(corpus_tokens)
 
     # 2. 映射字典 key=chunk文本，存储向量分数、bm25分数、metadata溯源信息
     # 用块文本本身当 key，是因为两路召回拿到的是同一个库里的块，文本相同就一定是同一块，
@@ -125,7 +135,6 @@ def hybrid_search(vector_res, bm25_res, all_doc_texts, query, k=8, alpha=0.20):
     # 4. 录入BM25结果：重新计算bm25分数，同时保存bm25对应的metadata溯源
     for bm_item in bm25_res:
         text = bm_item["text"]
-        # 重新计算bm25分数，不用 bm_item["bm25_score"]
         bm25_score = bm25.get_score(query, text)
         score_map[text]["bm25"] = bm25_score
         # 如果当前文本还没有metadata，就使用bm25这边的meta信息
@@ -148,14 +157,13 @@ def hybrid_search(vector_res, bm25_res, all_doc_texts, query, k=8, alpha=0.20):
         return 1.0 / (1.0 + math.exp(-x))
 
     n_bm25 = [bm25_abs_normalize(s) for s in bm25_scores_raw]
-    n_vec = vec_scores
 
     # 6. 加权计算总分，打包全部信息
     # 两路原始分也一起带出去，调试用：结果看起来怪的时候，
     # 能直接看出是哪一路把分数顶上来的。
     score_list = []
     for idx, text in enumerate(contents):
-        final_score = alpha * n_bm25[idx] + (1 - alpha) * n_vec[idx]
+        final_score = alpha * n_bm25[idx] + (1 - alpha) * vec_scores[idx]
         vec_score_raw = vec_scores[idx]
         bm25_raw = bm25_scores_raw[idx]
         meta_data = score_map[text]["metadata"]
@@ -180,31 +188,14 @@ if __name__ == '__main__':
     vector_shi_li= vctor_story_search()
     query = "BLEU 分数是多少？"
     res=vector_shi_li.hybrid_search_two(query)
-    # print(len(res))
     vector_res=res[0]
     bm25_res =res[-1]
-    # print(vector_res,"\n", bm25_res)
-    # print("\n")
-    # all_doc_texts = [你的全部文档文本列表]
-    all_doc=vector_shi_li.vector_story.get()
-    # print(all_doc["documents"])
-    all_doc_texts=all_doc["documents"]
-    # # 混合检索
-    # final_result_score = finall_score(
-    #     vector_res=vector_res,
-    #     bm25_res=bm25_res,
-    #     all_doc_texts=all_doc_texts,
-    #     query=query,
-    # )
-    # #
-    # # # 查看结果
-    # print(final_result_score)
-    # for doc in final_result:
-    #     print(doc.page_content)
-    #     print("123\n")
+    # 融合只需要全库的分词结果，不用再把整库原文拉一遍
+    corpus_tokens = vector_shi_li.kno.bm25_corpus
     doc_texts=hybrid_search(
         vector_res=vector_res,
-    bm25_res=bm25_res,
-    all_doc_texts=all_doc_texts,
-    query=query,)
+        bm25_res=bm25_res,
+        corpus_tokens=corpus_tokens,
+        query=query,
+    )
     print(doc_texts)

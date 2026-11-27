@@ -6,6 +6,7 @@ import os
 import jieba
 from dotenv import load_dotenv
 from bm25_score import hybrid_search
+from raglog import log, step
 load_dotenv()
 
 # 整个进程共用一份 Knolege。这么写有两个后果，都必须知道：
@@ -68,11 +69,12 @@ class vctor_story_search(object):
 
         #BM25关键词召回
         # 库里还没有任何一篇（首次启动 / 全删光）时 BM25 是 None，直接只用向量那一路。
-        # 注意这里返回的第二个元素是个字符串列表，跟正常返回的字典列表结构不同，
-        # 下游 hybrid_search 会按字典去取，所以这个分支真被执行到会 TypeError。
-        # 目前 6 篇论文一直在库，这个分支从没走到过，属于"没被证伪的兜底"。
+        # 第二个元素必须是空列表，不能塞字符串占位：下游 hybrid_search 会逐条按字典取
+        # bm_item["text"]，塞占位符就会 string indices must be integers。
+        # 早期写法是 ["bm25 is worry"]，那时数据一直在库里从没走到这个分支；
+        # 一旦库是空的（重传之前），它就成了默认路径，一查就崩。
         if self.kno.bm25 is None or len(self.kno.bm25_corpus) == 0:
-            return res, ["bm25 is worry"]
+            return res, []
         tokenized_query = jieba.lcut(query)
         scores=self.kno.bm25.get_scores(tokenized_query)
         score_with_index = []
@@ -85,11 +87,6 @@ class vctor_story_search(object):
         for item in score_with_index[:k]:
             idx = item[1]
             score_val = scores[idx]
-            # 这行的本意是"分数太低就跳过"，但 BM25 分数恒为负？不——这里取的是
-            # 原始 scores[idx]，恒 >= 0，所以 score_val <= -2 永远不成立，是句死代码。
-            # 历史遗留：早期用的是负数排序，忘了把判断一起改过来。
-            if score_val <= -2:
-                continue
             # bm25_corpus 里存的是分词后的列表，拼回字符串才能当文本用
             chunk_text = "".join(self.kno.bm25_corpus[idx])
             meta_info = self.kno.bm25_chunk_source[idx]
@@ -102,27 +99,34 @@ class vctor_story_search(object):
     def result_search(self,query,k=10):
         """对外的检索入口：两路召回 → 融合排序 → 返回 Top-k 带 metadata 的块。
 
-        注意先把整库文本拉出来传给融合函数，因为要重算 BM25 的绝对分；
-        这一步是每次查询都做的，也是目前检索延迟的主要来源。
+        融合要重算 BM25 的绝对分，idf 来自全库分词结果（Knolege.bm25_corpus）。
+        传分词不传原文：那份分词入库时就有、bm25.pkl 里存着，
+        BM25Calculator 直接用，省掉每题 0.67 s 的重复切词（分数逐条不变）。
         """
-        res=self.hybrid_search_two(query,k=k)
-        vector_res = res[0]
-        bm25_res= res[-1]
-        all_doc = self.vector_story.get()
-        all_doc_texts = all_doc["documents"]
-        final_result = hybrid_search(
-            vector_res=vector_res,
-            bm25_res=bm25_res,
-            all_doc_texts=all_doc_texts,
-            query=query,
-            k=k,
-        )
+        with step("检索"):
+            res=self.hybrid_search_two(query,k=k)
+            vector_res = res[0]
+            bm25_res= res[-1]
+            final_result = hybrid_search(
+                vector_res=vector_res,
+                bm25_res=bm25_res,
+                corpus_tokens=self.kno.bm25_corpus,
+                query=query,
+                k=k,
+            )
+        # 记「问了什么、召回了几条、最相关的是哪一页」——出问题时靠这三样回溯
+        if final_result:
+            top = final_result[0]["metadata"]
+            log.info("query=%s 返回=%d top1=%s p%s",
+                     query, len(final_result), top.get("source"), top.get("page_number"))
+        else:
+            log.warning("query=%s 返回 0 条", query)
         return final_result
 
 if __name__=="__main__":
     # 单独跑本文件可以验一次召回：打印全库的块 id，用来确认入库是否成功
     a=vctor_story_search()
-    # print(a.get("1706.03762v1.pdf"))
+    print(a.get_designate("1706.03762v1.pdf"))
     # print(a.hybrid_search_two("1706.03762v7"))
     # print(a.hybrid_search_two("重庆文理学院 杨熙 四级"))
-    print(a.get_all()["ids"])
+    # print(a.get_all()["ids"])
