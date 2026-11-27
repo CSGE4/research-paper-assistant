@@ -159,6 +159,10 @@ class Translator(object):
         section  传节标题，如 "Abstract"；None 就是整篇
         """
         # 每次现读，不用缓存：重新入库后 sections 会变，读旧的会翻到过期的正文
+        # 库是空的（刚删过数据、还没重传）时抛 ValueError 而不是让 open 抛 FileNotFoundError：
+        # tool_1 只把 ValueError 转成一句给模型看的中文提示，其它异常会穿出工具让整轮调用失败。
+        if not os.path.exists(config.file_path_structured):
+            raise ValueError("库里还没有任何文档，请先上传论文再翻译。")
         with open(config.file_path_structured, encoding="utf-8") as f:
             docs = json.load(f)["documents"]
 

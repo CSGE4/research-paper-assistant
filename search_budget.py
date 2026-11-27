@@ -55,3 +55,15 @@ def is_refusal(text):
     if text.startswith(REFUSAL_PREFIX):
         return True
     return "tool call limit" in text.lower()
+
+
+# 撞上限时给用户看的话。写在这里而不是各写各的：
+# 页面（pages/app.py）和程序入口（qa.ask）都要用它，两处各写一份迟早会不一致。
+#
+# 为什么需要这么一层：ToolCallLimitMiddleware 用 exit_behavior="end" 结束这一轮时，
+# 最终那条 AIMessage 的正文是它自己的英文串
+#   'local_search' tool call limit reached: run limit exceeded (7/6 calls)
+# 页面上有分支会替换掉，但脚本、接口、评测这些绕过页面的调用方拿到的是英文原文
+# ——20 题语料外测试里的 C3 就是这么暴露的。
+LIMIT_NOTICE = ("这一轮的检索次数到了上限（%d 次），已经停下来。"
+                "可以把问题问得更具体一点，或者分几次问。" % MAX_RETRIEVAL)

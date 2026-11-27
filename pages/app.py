@@ -14,7 +14,7 @@ from langchain.messages import HumanMessage
 
 # 检索次数的口径必须和 agent 那边一致，所以常量、工具名单、拒绝文本的判定
 # 全部从 search_budget 取，不在这里另写一份。
-from search_budget import MAX_RETRIEVAL, SEARCH_TOOL_NAMES, is_refusal
+from search_budget import MAX_RETRIEVAL, SEARCH_TOOL_NAMES, is_refusal, LIMIT_NOTICE
 
 
 @st.cache_resource
@@ -193,8 +193,7 @@ if question:
             if isinstance(e, NotImplementedError):
                 # 中间件要结束这一轮时，如果模型一口气点了个以上的工具，它只能用
                 # NotImplementedError 报出来。那不是真出错，就是撞上限了。
-                answer = ("这一轮的检索次数到了上限（%d 次），已经停下来。"
-                          "可以把问题问得更具体一点，或者分几次问。" % MAX_RETRIEVAL)
+                answer = LIMIT_NOTICE
                 placeholder.warning(answer)
             else:
                 answer = "这一轮没有跑完（%s）。这不是查不到，是没跑完，请再问一次。" % type(e).__name__
@@ -204,10 +203,11 @@ if question:
         # 当成最终回答刷到屏幕上。它有两种写法，都要认：
         #   结束语："'web_search' tool call limit reached: run limit exceeded (2/1 calls)"
         #   塞给模型的："Tool call limit exceeded. Do not call 'web_search' again."
-        # 所以只匹配两者共有的 "tool call limit"。
-        if answer and "tool call limit" in answer.lower():
-            answer = ("这一轮的检索次数到了上限（%d 次），已经停下来。"
-                      "可以把问题问得更具体一点，或者分几次问。" % MAX_RETRIEVAL)
+        # 这里不自己写子串匹配，统一交给 search_budget.is_refusal：
+        # 判断规则只放一处，以后要加新的拒绝写法，改那边就够，页面不会漏。
+        # （qa.ask() 走的也是同一个函数，两条路的口径才对得上。）
+        if answer and is_refusal(answer):
+            answer = LIMIT_NOTICE
 
         if failed is None:
             if answer.strip():

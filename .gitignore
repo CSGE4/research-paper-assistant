@@ -15,6 +15,8 @@
 sqlite.db*
 translate.json
 translate_cache.json
+# tests/ 跑回归时用的临时会话库，会话 id 都是 p0check-*，没保留价值
+tests/_p0_memory.db*
 
 # ==================== 论文原件 ====================
 # 演示用的样例论文请放 demo/ 目录，下面一行会放行它

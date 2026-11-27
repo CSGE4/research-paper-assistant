@@ -12,24 +12,65 @@ from langchain_core.prompts import ChatPromptTemplate,MessagesPlaceholder
 # 它不负责对话记忆、不负责选工具，那些在 agent.py；
 # 它的职责只有一件事：保证模型看到的是库里的原文，而不是它自己的常识。
 
+def dlls(x):
+    print("="*20)
+    print(x)
+    print("="*20)
+    return x
+def _merge_search(results, k=10):
+    """把多路检索结果按名次交替合并、去重、截到 k 条。
+
+    为什么交替而不是直接拼接：两路各自的第一名都该进上下文，
+    直接拼接的话第一路的 10 条会把第二路整个挤出去，等于白查了一遍。
+
+    为什么截到 k 条：单路时上下文就是 k 块，截到 k 保证多路时模型输入长度不变，
+    延迟和费用不会因此额外上涨。
+
+    去重按（文件名, 页码, 正文）三元组：两路查询不同语言，正常不会撞；
+    撞了说明那块本身中英混排，只留一份。
+
+    results = [
+    [块, 块, 块, ...],   # 第 1 路，通常 10 条
+    [块, 块, 块, ...],   # 第 2 路，通常 10 条
+]
+{
+    "text": "……块的正文……",
+    "final_score": 0.71,      # α·BM25_norm + (1-α)·cos
+    "vec_score": 0.66,        # 原始余弦
+    "bm25_score": 5.83,       # 原始 BM25 分（未归一化）
+    "metadata": {
+        "source": "1706.03762v1.pdf",
+        "page_number": 3,
+        "language": "英文",
+        ...
+    }
+}
+    """
+    out = []
+    seen = set()
+    depth = max((len(r) for r in results), default=0)
+    for rank in range(depth):
+        for one in results:
+            if rank >= len(one):
+                continue
+            item = one[rank]
+            meta = item["metadata"]
+            key = (meta.get("source"), meta.get("page_number"), item["text"])
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(item)
+            if len(out) >= k:
+                return out
+    return out
+
 
 class Rag:
     def __init__(self):
         self.vector_story=vctor_story_search()
-
-        self.model=ChatOpenAI(
-            model="qwen3.8-flash",
-            base_url=os.getenv("qwen_url"),
-            api_key=os.getenv("DASHSCOPE_API_KEY"),
-            # 和 agent.py 里那个模型保持一致：这一层是整条链路里最慢的一次生成
-            # （输入七八千字），卡住的时候同样是无限期干等，必须一起掐。
-            # 重试 0 次同理：这里再重试两遍，一次问答就会变成好几分钟。
-            timeout=45,
-            max_retries=0,
-            # 思考模式在这里最致命：实测 82 秒的生成里 4103 个 token 是思考，
-            # 正文只有 678 字。关掉之后 8.8 秒，正文还更长。
-            extra_body={"enable_thinking": False},
-        )
+        from agent import model
+        from promot import rag_prompt
+        self.model=model
 
         # 提示词里那几条限制，每一条都是针对一个真实会犯的错：
         #   ① 只允许复述原文 —— 否则模型会用自己的知识补细节，答得对但库里没有；
@@ -39,19 +80,7 @@ class Rag:
         #   ⑤ 答不了就输出固定四个字 —— 给上层一个可靠的"无结果"信号。
         self.prompt=ChatPromptTemplate.from_messages(
             [
-                ("system","只允许复述参考资料里明确写出的陈述。参考资料:{context}。"
-           "回答结尾必须标注依据所在页码，页码只能来自上面每段开头的 [文件名 第N页]，"
-           "不许自己推算。禁止从文件名、arXiv 编号、DOI、日期后缀推断任何信息"
-           "（例如『1706』不代表 2017 年）。"
-           "参考文献条目里的年份、作者、期刊属于被引文献，不能当成本文的信息。"
-           "用户问题里点名了某个模型或某篇文献时：如果参考资料里完全没有它，"
-           "必须单独写一行「（本次检索未返回该文献）」，不要用别的文献的内容代替；"
-           "如果它只是被别的论文顺带提到（比如在相关工作里一句话带过），"
-           "要写明「仅《文件名》提到它，没有它自己的原文」，不要据此描述它的做法。"
-           "参考资料无法回答时，只输出「参考资料未提及」这四个字，不要补充常识。"
-           "注意上一句的边界：只要参考资料里有该文献的一部分内容，就先把有的写出来，"
-           "缺的部分注明「资料中未给出这项」，不要因为答不全就整篇拒答；"
-           "只有一块相关原文都找不到时，才输出「参考资料未提及」。"),
+                ("system",rag_prompt),
                 ("user", "请回答用户提问：{input}")
             ]
         )
@@ -78,15 +107,28 @@ class Rag:
             self.prompt|self.model|StrOutputParser()
         )
         return chain
-    def get_answer(self,query:str):
+    def get_answer(self,query:str,search_queries=None):
         """检索 + 作答。返回 {"answer": 模型写的回答, "sources": {文件名: {页码}}}。
 
         关键设计：sources 是从【检索结果】里算的，不是从模型回答里解析的。
         模型自己写的页码不可信（它可能只用了 10 块里的 2 块，却把 10 块页码全写上），
         所以真正给用户看的来源，由检索层说了算。
+
+        search_queries：真正拿去检索的查询，可以有 1 或 2 条（原文 + 译文，由 tool_3 决定）。
+        不传或传 None 就是只用 query，和以前的行为完全一样。
+        注意 prompt 里的 {input} 始终用 query（用户原话），不用译文——
+        检索可以跨语言，作答还是要答给提问的人看。
         """
         retriever=self.vector_story
-        result=retriever.result_search(query)
+        queries=search_queries or [query]
+        if len(queries)==1:
+            result=retriever.result_search(queries[0])
+        else:
+            # 多路时一路查一次，再交替合并
+            per_route=[]
+            for one_query in queries:
+                per_route.append(retriever.result_search(one_query))
+            result=_merge_search(per_route)
         sources=self.collection_source(result)
         # 每块前面加 [文件名 第N页]，一是让模型知道这段出自哪页可以被引用，
         # 二是让它在写"依据页码"时有可抄的东西，不用自己猜。
