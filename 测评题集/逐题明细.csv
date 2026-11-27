@@ -1,0 +1,38 @@
+﻿序号,题目,英文题面,论文,标准答案页,中文_向量名次,中文_BM25名次,中文_融合名次,英文_向量名次,英文_BM25名次,英文_融合名次
+1,Transformer 训练用了多少块 GPU？,How many GPUs were used to train the Transformer?,Transformer,p7,3,,3,5,9,2
+2,Transformer base 模型一共训练了多少步？,How many steps was the Transformer base model trained for in total?,Transformer,p7,1,6,1,1,1,1
+3,Transformer big 模型训练花了多长时间？,How long did it take to train the Transformer big model?,Transformer,p1、p7,5,2,2,3,10,2
+4,Transformer 在 WMT2014 英德翻译任务上的 BLEU 是多少？,What is the BLEU score of the Transformer on the WMT 2014 English-to-German translation task?,Transformer,p1、p8,1,1,1,1,1,1
+5,Table 3 里 Transformer big 的 dev perplexity 是多少？,What is the dev perplexity of Transformer big in Table 3?,Transformer,p9,2,2,2,1,5,1
+6,Transformer 训练时用了 label smoothing 吗，取值多少？,"Did the Transformer use label smoothing during training, and what value was used?",Transformer,p7,1,1,1,1,1,1
+7,Transformer base 模型的训练时间是多少小时？,How many hours did it take to train the Transformer base model?,Transformer,p7,4,6,2,2,6,1
+8,Transformer big 模型一共训练了多少步？,How many steps was the Transformer big model trained for in total?,Transformer,p7,3,2,2,3,1,1
+9,Transformer 每个训练 step 大约耗时多久？,How long does one training step of the Transformer take?,Transformer,p7,6,3,1,4,,4
+10,Transformer 的 warmup 步数设成多少？,What warmup step count was used for the Transformer?,Transformer,p7,6,2,1,3,1,1
+11,Transformer 论文最后那节注意力可视化附录叫什么？,What is the title of the attention visualization appendix at the end of the Transformer paper?,Transformer,p13,2,,3,3,,4
+12,Transformer 用了哪些正则化手段？,What regularization methods did the Transformer use?,Transformer,p7,1,,1,1,,1
+13,Transformer 的位置编码在论文哪里讨论？,Where in the paper is positional encoding discussed?,Transformer,p5、p7,1,,1,1,1,1
+14,Scaling Laws 这篇论文研究的是什么样的经验规律？,What kind of empirical scaling law does the Scaling Laws paper study?,Scaling Laws,p2、p3、p5、p6、p7、p11,4,2,6,7,5,8
+15,Scaling Laws 用的数据集叫什么名字？,What is the name of the dataset used in the Scaling Laws paper?,Scaling Laws,p5、p6、p7、p8、p9、p10、p11、p12、p18、p27,1,6,3,1,8,2
+16,"Scaling Laws 里 L(N, D) 指的是什么？","What does L(N, D) refer to in the Scaling Laws paper?",Scaling Laws,p23,,,,,,
+17,Scaling Laws 提到性能差距达到多少个数量级？,How many orders of magnitude of performance difference does the Scaling Laws paper mention?,Scaling Laws,p5,10,,10,6,4,2
+18,CLIP 用了多少对图像文本数据做训练？,How many image-text pairs did CLIP use for training?,CLIP,p3,,,,6,,7
+19,CLIP 在 ImageNet 上的 zero-shot 准确率是多少？,What is CLIP's zero-shot accuracy on ImageNet?,CLIP,p6、p7、p15、p40、p43、p47,1,6,1,1,1,1
+20,CLIP 用了哪个版本的 ViT 作为视觉骨干？,Which ViT version did CLIP use as the vision backbone?,CLIP,p5、p11、p15、p37、p38、p48,3,1,1,1,2,1
+21,CLIP 的可学习温度参数是什么？,What is CLIP's learnable temperature parameter?,CLIP,p4、p5、p6,1,,1,1,1,1
+22,CLIP 在 CIFAR-10 上的表现如何？,How does CLIP perform on CIFAR-10?,CLIP,p6、p18、p19、p39、p42,6,1,7,5,3,5
+23,CLIP 的 batch size 是多少？,What is CLIP's batch size?,CLIP,p5、p6、p39,7,,8,5,,5
+24,LoRA 在 E2E NLG Challenge 上做过评估吗？,Was LoRA evaluated on the E2E NLG Challenge?,LoRA,p7、p18、p21、p24、p26,1,1,1,1,1,1
+25,LoRA 的 A 矩阵用什么方式初始化？,How is LoRA's A matrix initialized?,LoRA,p4,1,3,1,1,,2
+26,LoRA 在 SQuAD 上做过实验吗？,Did LoRA run experiments on SQuAD?,LoRA,p15,,,,,,
+27,LoRA 论文里 r=4 出现在哪一节？,In which section of the LoRA paper does r=4 appear?,LoRA,p26,9,1,4,10,2,4
+28,LoRA 论文怎么讨论秩 r 的选择？,How does the LoRA paper discuss the choice of rank r?,LoRA,p3,,,,,,
+29,FlashAttention 在 Megatron-LM 上做了哪些实验？,What experiments did FlashAttention run with Megatron-LM?,FlashAttention,p3、p7、p8、p9、p15、p26,1,1,1,1,1,1
+30,FlashAttention 的 IO-aware 是什么意思？,What does IO-aware mean in FlashAttention?,FlashAttention,p1、p2、p10、p17、p25、p26,1,1,1,1,1,1
+31,FlashAttention 用了什么分块技术？,What tiling technique does FlashAttention use?,FlashAttention,p1、p2、p4、p5、p22、p28,1,3,3,1,1,1
+32,FlashAttention 的反向传播为什么用重计算？,Why does FlashAttention use recomputation in the backward pass?,FlashAttention,p2、p4、p5、p6、p15、p28,6,3,6,4,1,3
+33,FlashAttention 在 BERT-large 上训练快了多少？,How much faster did FlashAttention train BERT-large?,FlashAttention,p1、p3、p7、p26、p28,1,1,1,1,1,1
+34,RWKV 训练的最大的模型有多少参数？,How many parameters does the largest model trained in the RWKV paper have?,RWKV,p7、p9、p15、p19、p24、p25,8,3,8,8,,8
+35,RWKV 的时间衰减是怎么设计的？,How is RWKV's time decay designed?,RWKV,p3、p8、p18、p20,2,2,1,1,1,1
+36,RWKV 的 token shift 是什么？,What is RWKV's token shift?,RWKV,p3、p4、p17、p19,1,1,1,1,1,1
+37,RWKV 在哪个数据集上训练的？,On which dataset was RWKV trained?,RWKV,p2、p5、p6、p7、p9、p10、p19,3,3,4,2,3,1
