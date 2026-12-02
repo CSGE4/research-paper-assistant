@@ -1,0 +1,65 @@
+[
+  {
+    "id": "F01",
+    "q_zh": "在典型的头维度和片上 SRAM 大小下，FlashAttention 的 HBM 访问次数最多能比标准注意力少多少倍？",
+    "q_en": "Under typical head dimension and on-chip SRAM sizes, by how many times fewer can FlashAttention's HBM accesses be compared to standard attention at most?",
+    "anchor": "up to 9× fewer",
+    "page": 2,
+    "quote": "For typical values of _𝑑_ and _𝑀_ , FlashAttention requires many times fewer HBM accesses compared to standard attention (up to 9× fewer, as shown in Fig. 2).",
+    "fact": "考典型参数下，FlashAttention 的 HBM 访问次数相对标准注意力的最大降幅（9 倍）。"
+  },
+  {
+    "id": "F02",
+    "q_zh": "论文以 A100 为例介绍 GPU 存储层级时，提到每颗流式多处理器配备多少片上 SRAM？",
+    "q_en": "When introducing the GPU memory hierarchy using the A100 as an example, how much on-chip SRAM does the paper say each streaming multiprocessor has?",
+    "anchor": "192KB",
+    "page": 3,
+    "quote": "As an example, the A100 GPU has 40-80GB of high bandwidth memory (HBM) with bandwidth 1.5-2.0TB/s and 192KB of on-chip SRAM per each of 108 streaming multiprocessors with bandwidth estimated around 19TB/s [44, 45].",
+    "fact": "考 A100 每颗 SM 的片上 SRAM 容量（192KB）。"
+  },
+  {
+    "id": "F03",
+    "q_zh": "标准注意力的常规实现会把哪两个中间矩阵写回 HBM，从而占用与序列长度平方成正比的内存？",
+    "q_en": "Which two intermediate matrices does the standard attention implementation materialize to HBM, thereby taking memory quadratic in sequence length?",
+    "anchor": "materialize the matrices",
+    "page": 4,
+    "quote": "Standard attention implementations materialize the matrices **S** and **P** to HBM, which takes _𝑂_ ( _𝑁_<sup>2</sup> ) memory.",
+    "fact": "考标准注意力物化到 HBM 的两个矩阵是 S 和 P，内存为 O(N²)。"
+  },
+  {
+    "id": "F04",
+    "q_zh": "论文给出的正确性定理中，算法 1 除了输入和输出之外只需要多少额外内存（用序列长度表示）？",
+    "q_en": "In the correctness theorem given in the paper, how much additional memory beyond the inputs and output does Algorithm 1 require (expressed in terms of sequence length)?",
+    "anchor": "additional memory beyond inputs and output",
+    "page": 5,
+    "quote": "_Algorithm 1 returns_ **O** = softmax( **QK**<sup>⊤</sup> ) **V** _with 𝑂_ ( _𝑁_<sup>2</sup> _𝑑_ ) _FLOPs and requires 𝑂_ ( _𝑁_ ) _additional memory beyond inputs and output._",
+    "fact": "考定理 1 中 FlashAttention 的额外内存为 O(N)。"
+  },
+  {
+    "id": "F05",
+    "q_zh": "图 2 中间那张图显示，块大小增大到多少之后，前向运行时间就转而受其他因素（如算术运算）限制？",
+    "q_en": "As shown in the middle panel of Figure 2, beyond what block size does the forward runtime become bottlenecked by other factors such as arithmetic operations?",
+    "anchor": "beyond 256",
+    "page": 6,
+    "quote": "For large enough block size (beyond 256), the runtime is then bottlenecked by other factors (e.g., arithmetic operations).",
+    "fact": "考块大小超过 256 后前向运行时间不再由 HBM 访问主导。"
+  },
+  {
+    "id": "F06",
+    "q_zh": "训练 BERT-large 时，作者设定要达成的掩码语言建模准确率目标是多少？",
+    "q_en": "When training BERT-large, what masked language modeling accuracy target did the authors set?",
+    "anchor": "72.0%",
+    "page": 7,
+    "quote": "Table 1: Training time of BERT-large, starting from the same initialization provided by the MLPerf benchmark, to reach the target accuracy of 72.0% on masked language modeling.",
+    "fact": "考 BERT-large 训练的目标精度 72.0%。"
+  },
+  {
+    "id": "F07",
+    "q_zh": "在长文档分类数据集中，MIMIC-III 里最长的一篇文档包含多少个 token？",
+    "q_en": "Among the long-document classification datasets, how many tokens does the longest document in MIMIC-III contain?",
+    "anchor": "14,562",
+    "page": 9,
+    "quote": "Both of these datasets contain very long text documents; the average number of tokens in MIMIC is 2,395 tokens, and the longest document contains 14,562 tokens, while the average and longest numbers in ECtHR are 2,197 and 49,392, respectively.",
+    "fact": "考 MIMIC-III 最长文档的 token 数为 14,562。"
+  }
+]

@@ -1,0 +1,74 @@
+[
+  {
+    "id": "S01",
+    "q_zh": "这篇论文做分词时用的 BPE 词表一共有多少个 token？",
+    "q_en": "How many tokens are in the BPE vocabulary used for tokenization in this paper?",
+    "anchor": "50257",
+    "page": 6,
+    "quote": "We train language models on WebText2, an extended version of the WebText [RWC<sup>+</sup> 19] dataset, tokenized using byte-pair encoding [SHB15] with a vocabulary size _n_ vocab = 50257.",
+    "fact": "论文的 BPE 词表大小为 50257。"
+  },
+  {
+    "id": "S02",
+    "q_zh": "作者默认使用的学习率调度中，线性预热阶段持续多少步？",
+    "q_en": "In the learning rate schedule used by default, how many steps does the linear warmup phase last?",
+    "anchor": "3000",
+    "page": 7,
+    "quote": "Unless otherwise noted, all training runs included in our data used a learning rate schedule with a 3000 step linear warmup followed by a cosine decay to zero.",
+    "fact": "默认学习率调度先做 3000 步线性预热，再余弦衰减到零。"
+  },
+  {
+    "id": "S03",
+    "q_zh": "如果把 Transformer 做得又宽又浅（6 层），它的损失与文献中常用的 48 层基线模型相比最多差多少？",
+    "q_en": "If a Transformer is made very wide and shallow (6 layers), at most how much does its loss differ from the 48-layer baseline model commonly used in the literature?",
+    "anchor": "4288",
+    "page": 8,
+    "quote": "Aspect ratio in particular can vary by a factor of 40 while only slightly impacting performance; an ( _n_ layer _, d_ model) = (6 _,_ 4288) reaches a loss within 3% of the (48 _,_ 1600) model used in [RWC<sup>+</sup> 19].",
+    "fact": "(6, 4288) 的宽浅模型损失与 (48, 1600) 基线模型相差在 3% 以内，说明形状影响很小。"
+  },
+  {
+    "id": "S04",
+    "q_zh": "为了单独考察训练数据量对测试损失的影响，作者训练的那一个模型是多少层、隐层维度多大？",
+    "q_en": "To isolate the effect of training dataset size on test loss, how many layers and what hidden dimension did the single model the authors trained have?",
+    "anchor": "1280",
+    "page": 9,
+    "quote": "For the trend with _D_ we trained a model with ( _n_ layer _, n_ embd) = (36 _,_ 1280) on fixed subsets of the WebText2 dataset.",
+    "fact": "研究数据量趋势时用的是 (36, 1280) 的模型，在数据集的固定子集上训练。"
+  },
+  {
+    "id": "S05",
+    "q_zh": "训练过程中用了多大比例的 dropout 来做正则化？",
+    "q_en": "What dropout rate was used for regularization during training?",
+    "anchor": "10% dropout",
+    "page": 11,
+    "quote": "We regularize all our models with 10% dropout, and by tracking test loss and stopping once it is no longer decreasing.",
+    "fact": "所有模型都用 10% 的 dropout 做正则，并按测试损失早停。"
+  },
+  {
+    "id": "S06",
+    "q_zh": "按实测结果，测试损失每下降大约多少，临界批大小就会翻一倍？",
+    "q_en": "According to the empirical results, roughly how much of a decrease in test loss causes the critical batch size to double?",
+    "anchor": "13%",
+    "page": 12,
+    "quote": "We find that the critical batch size approximately doubles for every 13% decrease in loss.",
+    "fact": "临界批大小在损失每降低 13% 时大约翻一倍。"
+  },
+  {
+    "id": "S07",
+    "q_zh": "为什么作者没有在训练一开始就直接采用临界批大小？",
+    "q_en": "Why did the authors not simply train at the critical batch size in the first place?",
+    "anchor": "moving target",
+    "page": 15,
+    "quote": "The reason is that it depends not only on the model but also on the target value of the loss we wish to achieve, and so is a moving target.",
+    "fact": "临界批大小既取决于模型，也取决于想达到的目标损失值，所以是个不断移动的目标。"
+  },
+  {
+    "id": "S08",
+    "q_zh": "作者说这些幂律趋势最终一定会变平，给出的理由是什么？",
+    "q_en": "What reason do the authors give for the claim that these power-law trends must eventually level off?",
+    "anchor": "non-zero entropy",
+    "page": 17,
+    "quote": "Our trends must eventually level off, though, since natural language has non-zero entropy.",
+    "fact": "自然语言的熵不为零，所以损失趋势最终必然变平。"
+  }
+]

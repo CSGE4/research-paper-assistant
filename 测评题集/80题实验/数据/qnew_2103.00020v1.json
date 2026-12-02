@@ -1,0 +1,92 @@
+[
+  {
+    "id": "C01",
+    "q_zh": "论文提到，Mahajan 等人训练他们那个大型 ResNeXt 模型一共用了多少 GPU 年？",
+    "q_en": "According to the paper, how many GPU years did Mahajan et al. require to train their large ResNeXt model?",
+    "anchor": "19 GPU years",
+    "page": 4,
+    "quote": "Mahajan et al. (2018) required 19 GPU years to train their ResNeXt101-32x48d and Xie et al. (2020) required 33 TPUv3 core-years to train their Noisy Student EfficientNet-L2.",
+    "fact": "考此前工作训练大规模视觉模型的算力成本：Mahajan 等人的 ResNeXt 用了 19 GPU 年。"
+  },
+  {
+    "id": "C02",
+    "q_zh": "文本编码器所用的 BPE 词表有多大？",
+    "q_en": "What is the vocabulary size of the BPE representation used by the text encoder?",
+    "anchor": "49,152",
+    "page": 5,
+    "quote": "The transformer operates on a lower-cased byte pair encoding (BPE) representation of the text with a 49,152 vocab size (Sennrich et al., 2015).",
+    "fact": "考文本编码器的具体配置：BPE 词表大小为 49,152。"
+  },
+  {
+    "id": "C03",
+    "q_zh": "Visual N-Grams 的方法要学习一个包含多少个视觉 n-gram 的字典？",
+    "q_en": "How many visual n-grams are in the dictionary whose parameters the Visual N-Grams approach learns?",
+    "anchor": "142,806",
+    "page": 6,
+    "quote": "Their approach learns the parameters of a dictionary of 142,806 visual n-grams (spanning 1- to 5- grams) and optimizes these n-grams using a differential version of Jelinek-Mercer smoothing to maximize the probability of all text n-grams for a given image.",
+    "fact": "考作为对照的 Visual N-Grams 方法规模：字典含 142,806 个视觉 n-gram。"
+  },
+  {
+    "id": "C04",
+    "q_zh": "在 ImageNet 上，CLIP 把多少个不同的上下文提示集成起来，从而在默认提示基础上再提升约 3.5%？",
+    "q_en": "On ImageNet, over how many different context prompts did CLIP ensemble to gain an additional 3.5% over the single default prompt?",
+    "anchor": "80 different context prompts",
+    "page": 8,
+    "quote": "On ImageNet, we ensemble 80 different context prompts and this improves performance by an additional 3.5% over the single default prompt discussed above.",
+    "fact": "考提示集成规模：在 ImageNet 上集成了 80 个不同的上下文提示。"
+  },
+  {
+    "id": "C05",
+    "q_zh": "如果要在一共 27 个数据集上比较 66 个模型，需要跑多少次不同的评测？",
+    "q_en": "How many different evaluations are required to study 66 different models on 27 different datasets?",
+    "anchor": "1782",
+    "page": 11,
+    "quote": "Studying 66 different models on 27 different datasets requires tuning 1782 different evaluations.",
+    "fact": "考线性探针评测的工作量：66 个模型 × 27 个数据集共需 1782 次评测。"
+  },
+  {
+    "id": "C06",
+    "q_zh": "把 CLIP 适配到 ImageNet 分布后，ImageNet 准确率提高了多少，却没能改善分布偏移下的平均准确率？",
+    "q_en": "By how much did CLIP's ImageNet accuracy increase after adapting to the ImageNet distribution, while average accuracy under distribution shift did not improve?",
+    "anchor": "9.2% increase",
+    "page": 14,
+    "quote": "It is surprising to see a 9.2% increase in accuracy, which corresponds to roughly 3 years of improvement in SOTA, fail to translate into any improvement in average performance under distribution shift.",
+    "fact": "考监督适配的收益：ImageNet 准确率提升 9.2%，但分布偏移下平均表现没有提升。"
+  },
+  {
+    "id": "C07",
+    "q_zh": "在 Oxford IIT Pets 上，人类只给每个类别一个示例时，平均准确率从多少提升到多少？",
+    "q_en": "On Oxford IIT Pets, from what value to what value did average human accuracy rise when given just one training example per class?",
+    "anchor": "54% to 76%",
+    "page": 17,
+    "quote": "Interestingly, humans went from a performance average of 54% to 76% with just one training example per class, and the marginal gain from an additional training example is minimal.",
+    "fact": "考人类少样本学习表现：仅一个示例就把平均准确率从 54% 提升到 76%。"
+  },
+  {
+    "id": "C08",
+    "q_zh": "如果把 CLIP 训练时看过的每张图按每秒一张的速度过一遍，遍历全部图像需要多少年？",
+    "q_en": "If every image seen during CLIP training were presented at a rate of one per second, how many years would it take to iterate through all of them?",
+    "anchor": "405 years",
+    "page": 20,
+    "quote": "If every image seen during training of a CLIP model was presented at a rate of one per second, it would take 405 years to iterate through the 12.8 billion images seen over 32 training epochs.",
+    "fact": "考 CLIP 训练数据规模带来的数据效率局限：遍历一遍需要 405 年。"
+  },
+  {
+    "id": "C09",
+    "q_zh": "在分析国会议员图像性别偏置的实验里，第一个标签集包含多少个职业？",
+    "q_en": "In the experiments probing gender bias on images of Members of Congress, how many occupations did the first label set contain?",
+    "anchor": "300 occupations",
+    "page": 23,
+    "quote": "For our first label set, we used a label set of 300 occupations and for our second label set we used a combined set of labels that Google Cloud Vision, Amazon Rekognition and Microsoft Azure Computer Vision returned for all the images.",
+    "fact": "考偏置实验的标签集设计：第一个标签集由 300 个职业组成。"
+  },
+  {
+    "id": "C10",
+    "q_zh": "在 100 类“in the wild”名人识别任务上，CLIP 的零样本 top-1 准确率是多少？",
+    "q_en": "What top-1 accuracy did CLIP achieve zero-shot on the 100-class 'in the wild' celebrity recognition task?",
+    "anchor": "59.2%",
+    "page": 25,
+    "quote": "We found that the model had 59.2% top-1 accuracy out of 100 possible classes for ‘in the wild’ 8k celebrity images.",
+    "fact": "考监控相关的人脸身份识别能力：100 类名人 zero-shot top-1 准确率为 59.2%。"
+  }
+]

@@ -18,15 +18,15 @@ os.chdir(ROOT)
 
 # 必须在 import qa 之前改 config：agent.py 是在模块导入时就拿这两个路径去建连接的，
 # 导完再改已经晚了（连接已经指向正式目录）。
-import config
+from app import config
 if os.getenv("P0_CHROMA_DIR"):
     config.persist_directory = os.getenv("P0_CHROMA_DIR")
 if os.getenv("P0_MEMORY_DB"):
     config.sqlite_path = os.getenv("P0_MEMORY_DB")
 
-import qa
+from app.agent import qa
 from langchain.messages import AIMessage
-from search_budget import LIMIT_NOTICE
+from app.rag.search_budget import LIMIT_NOTICE
 
 
 class Stub:

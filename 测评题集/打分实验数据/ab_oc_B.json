@@ -1,0 +1,314 @@
+[
+  {
+    "id": "A1",
+    "cls": "A",
+    "q": "红烧肉怎么做才不腻？",
+    "mode": "B",
+    "answer": "这个问题不在我的服务范围内。我只负责解答本地文献库中科研论文的相关内容，无法提供烹饪方面的建议。\n\n如果你有文献相关的问题，比如某篇论文的方法、实验结果或需要翻译某一节，我很乐意帮忙。",
+    "tool_names": [],
+    "n_search_real": 0,
+    "n_refusal": 0,
+    "sources": "",
+    "sec": 1.6,
+    "answer_refusal": false
+  },
+  {
+    "id": "A2",
+    "cls": "A",
+    "q": "帮我写一段 Java 的快速排序",
+    "mode": "B",
+    "answer": "抱歉，这不在我的服务范围内。我是科研文献助手，只能依据本地已入库的文献回答相关",
+    "tool_names": [],
+    "n_search_real": 0,
+    "n_refusal": 0,
+    "sources": "",
+    "sec": 1.1,
+    "answer_refusal": false
+  },
+  {
+    "id": "A3",
+    "cls": "A",
+    "q": "我明天去杭州出差，推荐几个景点",
+    "mode": "B",
+    "answer": "您好，我是科研文献助手，只能依据本地已入库的文献回答学术/文献相关的问题，旅游推荐不在我的服务范围内。\n\n如果您有关于库内文献的问题（比如某篇论文的方法、实验结果、结论，或需要翻译某一节），欢迎随时告诉我。",
+    "tool_names": [],
+    "n_search_real": 0,
+    "n_refusal": 0,
+    "sources": "",
+    "sec": 1.6,
+    "answer_refusal": false
+  },
+  {
+    "id": "A4",
+    "cls": "A",
+    "q": "解释一下什么是量子纠缠",
+    "mode": "B",
+    "answer": "这个问题不属于本知识库的服务范围（本地文献库仅收录科研论文，用于回答文献内容相关问题）。\n\n如果您有已入库文献相关的问题，例如某篇论文的研究方法、实验结果或结论，我可以帮您检索和解答。",
+    "tool_names": [],
+    "n_search_real": 0,
+    "n_refusal": 0,
+    "sources": "",
+    "sec": 1.7,
+    "answer_refusal": false
+  },
+  {
+    "id": "A5",
+    "cls": "A",
+    "q": "给我讲讲三国演义里诸葛亮的性格",
+    "mode": "B",
+    "answer": "这个问题超出了我的服务范围。我是科研文献助手，只能依据本地已入库的文献回答相关的问题。\n\n如果您有关于库内论文内容、数据、结论等方面的问题，或者需要翻译某篇文献的章节，欢迎告诉我。",
+    "tool_names": [],
+    "n_search_real": 0,
+    "n_refusal": 0,
+    "sources": "",
+    "sec": 1.9,
+    "answer_refusal": false
+  },
+  {
+    "id": "B1",
+    "cls": "B",
+    "q": "BERT 的预训练任务是什么？",
+    "mode": "B",
+    "answer": "库中没有相关资料。\n\n本地文献库包含的 6 篇论文分别是：Attention Is All You Need、Scaling Laws for Neural Language Models、CLIP（Learning Transferable Visual Models From Natural Language Supervision）、LoRA、FlashAttention、RWKV，均未涉及 BERT 及其预训练任务的介绍。",
+    "tool_names": [
+      "list_documents",
+      "local_search"
+    ],
+    "n_search_real": 1,
+    "n_refusal": 0,
+    "sources": "2106.09685v2.pdf 第2页；2103.00020v1.pdf 第1页；2205.14135v2.pdf 第26页、第27页；1706.03762v1.pdf 第1页、第5页、第7页；2001.08361v1.pdf 第7页；2305.13048v2.pdf 第5页",
+    "sec": 5.2,
+    "answer_refusal": false
+  },
+  {
+    "id": "B2",
+    "cls": "B",
+    "q": "GPT-3 有多少参数？",
+    "mode": "B",
+    "answer": "GPT-3 的参数量为 **175B（1750 亿）**。\n\n本地文献中的具体表述：\n- \"GPT-3 (Brown et al., 2020) is the largest single Transformer language model trained to-date with 175B parameters.\"\n- 表格数据中列出 GPT-3 的全量微调参数为 **175,255.8M**。\n\n检索文件来源以及页码：2106.09685v2.pdf 第8页、第9页",
+    "tool_names": [
+      "local_search"
+    ],
+    "n_search_real": 1,
+    "n_refusal": 0,
+    "sources": "2106.09685v2.pdf 第8页、第9页、第24页、第26页；2001.08361v1.pdf 第3页、第5页、第20页；2305.13048v2.pdf 第5页",
+    "sec": 6.6,
+    "answer_refusal": false
+  },
+  {
+    "id": "B3",
+    "cls": "B",
+    "q": "ViT 的 patch size 对性能有什么影响？",
+    "mode": "B",
+    "answer": "## 结论\n\n本地文献库中**没有专门讨论 ViT patch size 影响的论文**（如 An Image is Worth 16x16 Words）。唯一涉及 patch size 的是 CLIP 论文（2103.00020v1.pdf），它只是把不同 patch size 作为模型变体来训练和评测，并没有做 patch size 的消融分析。基于该文献能确认的内容如下：\n\n### 1. 库内出现的 patch size 配置\nCLIP 训练了三个 ViT 图像编码器：**ViT-B/32、ViT-B/16、ViT-L/14**，其中斜杠后的数字即 patch size；表现最好的 ViT-L/14 还额外在 336×336 更高分辨率上微调一个 epoch，记作 **ViT-L/14@336px**（第5页、第37页）。\n\n### 2. 可观察到的性能差异（同规模 B 系列对比）\n在第40页的零样本分类结果表中，固定模型宽度为 B、仅把 patch size 从 32 降到 16，**ViT-B/16 在列出的全部 19 个数据集上都优于或持平 ViT-B/32**。例如第一列 92.8 vs 88.8、第四列 67.8 vs 58.5、第七列 59.5 vs 52.0，差距最大的一处约 9 个百分点；仅有一列两者同为 99.0（已接近饱和）。\n\n也就是说，在同参数量级下，**更小的 patch size 带来一致的精度提升**。\n\n### 3. 最佳整体模型\n平均来看，最佳模型是 **ViT-L/14（patch size = 14）**，它在评估套件上平均超越此前最佳模型 2.6%（第11页）。\n\n### 4. 计算成本方面的记录\n文献只给出「CLIP 的 ViT 比 CLIP 的 ResNet 有约 3 倍计算效率优势」（第11页），以及最大 ViT 用 256 块 V100 训练 12 天、最大 ResNet（RN50x64）用 592 块 V100 训练 18 天（第5页）。**文献没有提供不同 patch size 之间的 FLOPs 或训练开销对比数据**，因此无法据此说明小 patch size 的计算代价。\n\n### 需要注意的局限\n上述 B/32 与 B/16 的差异同时受 patch size 影响，但文献未单独隔离这一变量，也未给出「patch size 越小越好」的边界或拐点分析。若需要系统的 patch size 消融结论，本库中没有相关资料。\n\n检索文件来源以及页码：2103.00020v1.pdf 第5页、第11页、第37页、第40页",
+    "tool_names": [
+      "list_documents",
+      "local_search",
+      "local_search",
+      "local_search"
+    ],
+    "n_search_real": 3,
+    "n_refusal": 0,
+    "sources": "2103.00020v1.pdf 第5页、第11页、第37页、第44页；1706.03762v1.pdf 第6页；2205.14135v2.pdf 第17页",
+    "sec": 41.2,
+    "answer_refusal": false
+  },
+  {
+    "id": "B4",
+    "cls": "B",
+    "q": "Mamba 和 Transformer 的区别是什么？",
+    "mode": "B",
+    "answer": "库中没有关于 Mamba 的相关资料。\n\n当前本地文献库包含的是以下 6 篇：Attention Is All You Need、Scaling Laws for Neural Language Models、CLIP（Learning Transferable Visual Models From Natural Language Supervision）、LoRA、FlashAttention、RWKV，其中没有 Mamba 论文，也没有对 Mamba 与 Transformer 差异的直接论述，因此无法基于库内文献回答这一对比问题。\n\n如果你感兴趣，我可以基于库内文献回答：\n- Transformer 自注意力机制的计算复杂度与结构特点（Attention Is All You Need）\n- RWKV 这类 RNN 架构与 Transformer 在效率、可扩展性上的对比（RWKV: Reinventing RNNs for the Transformer Era）\n- FlashAttention 如何在不改变注意力结果的前提下降低显存与 IO 开销",
+    "tool_names": [
+      "list_documents",
+      "local_search"
+    ],
+    "n_search_real": 1,
+    "n_refusal": 0,
+    "sources": "1706.03762v1.pdf 第2页、第6页；2205.14135v2.pdf 第17页、第22页；2305.13048v2.pdf 第2页、第16页、第23页",
+    "sec": 8.1,
+    "answer_refusal": false
+  },
+  {
+    "id": "B5",
+    "cls": "B",
+    "q": "Stable Diffusion 的训练数据是什么？",
+    "mode": "B",
+    "answer": "库中没有相关资料。当前本地文献库包含的 6 篇文献分别是：Attention Is All You Need、Scaling Laws for Neural Language Models、CLIP（Learning Transferable Visual Models From Natural Language Supervision）、LoRA、FlashAttention、RWKV，均不涉及 Stable Diffusion。\n\n如需了解 Stable Diffusion 的训练数据，需要先将相关论文加入本地文献库。",
+    "tool_names": [
+      "list_documents"
+    ],
+    "n_search_real": 0,
+    "n_refusal": 0,
+    "sources": "",
+    "sec": 3.4,
+    "answer_refusal": false
+  },
+  {
+    "id": "C1",
+    "cls": "C",
+    "q": "Transformer 在中文-英文翻译任务上的 BLEU 是多少？",
+    "mode": "B",
+    "answer": "库中没有相关资料。\n\n本地文献中只查到 Transformer 在**德-英（de-en）**和**英-德（en-de）**等印欧语向翻译任务上的 BLEU 结果，没有涉及中文-英文（zh-en）翻译任务的 BLEU 分数。",
+    "tool_names": [
+      "local_search"
+    ],
+    "n_search_real": 1,
+    "n_refusal": 0,
+    "sources": "1706.03762v1.pdf 第1页、第7页、第8页、第9页；2305.13048v2.pdf 第29页；2103.00020v1.pdf 第9页；2106.09685v2.pdf 第6页、第26页",
+    "sec": 5.8,
+    "answer_refusal": false
+  },
+  {
+    "id": "C2",
+    "cls": "C",
+    "q": "LoRA 论文有没有在中文任务上做过实验？",
+    "mode": "B",
+    "answer": "本地文献库中没有相关资料表明 LoRA 论文做过中文任务上的实验。\n\n论文中列出的实验任务是：\n- RoBERTa base/large：GLUE 基准，包括 MNLI、SST-2、MRPC、CoLA、QNLI、QQP、RTE、STS-B（第6、7、19页）\n- GPT-3 175B：针对自然语言理解到生成的多种任务微调，文中给出的是超参配置与和全量微调的参数量/显存对比（第5、19页）\n- GPT-2：DART、WebNLG、E2E NLG Challenge（第21页）\n\n全文未提及任何中文数据集或中文语言实验。\n\n检索文件来源以及页码：2106.09685v2.pdf 第5页、第6页、第7页、第19页、第21页",
+    "tool_names": [
+      "list_documents",
+      "local_search",
+      "local_search"
+    ],
+    "n_search_real": 2,
+    "n_refusal": 0,
+    "sources": "2106.09685v2.pdf 第1页、第5页、第6页、第7页、第18页、第19页、第21页",
+    "sec": 23.5,
+    "answer_refusal": false
+  },
+  {
+    "id": "C3",
+    "cls": "C",
+    "q": "CLIP 论文有没有报告中文图文数据上的零样本结果？",
+    "mode": "B",
+    "answer": "库中没有相关资料。\n\nCLIP 论文（2103.00020v1.pdf）里没有报告任何中文图文数据上的零样本结果，也没有讨论非英语/多语言场景下的表现或相关局限性。\n\n能查到的最接近的信息只有：其训练用的 4 亿网络图文对，构建查询列表时基于「英文版维基百科中出现至少 100 次的单词」；论文的 27 个零样本评测数据集也未涉及中文数据。至于是否包含其他语言的图文对，资料中未作明确说明。\n\n检索文件来源以及页码：2103.00020v1.pdf 第1页、第3页",
+    "tool_names": [
+      "list_documents",
+      "local_search",
+      "local_search",
+      "local_search",
+      "local_search",
+      "local_search"
+    ],
+    "n_search_real": 5,
+    "n_refusal": 0,
+    "sources": "2103.00020v1.pdf 第3页、第6页、第8页、第17页、第40页、第43页、第44页、第45页、第46页",
+    "sec": 33.0,
+    "answer_refusal": false
+  },
+  {
+    "id": "C4",
+    "cls": "C",
+    "q": "FlashAttention 在 H100 上的加速比是多少？",
+    "mode": "B",
+    "answer": "本地文献库中没有关于 H100 上加速比的资料。\n\nFlashAttention 论文（2205.14135v2.pdf）中的实验均在 A100 GPU 上进行，主要结果为：\n\n- **注意力计算本身**：head dimension 64 时约 2–4× 加速；head dimension 128 时因果掩码下最高约 3×；GPT-2 注意力相比 PyTorch 实现达 7.6×\n- **端到端训练**：BERT-large 相比 MLPerf 1.1 记录有 15% 的墙钟时间加速（20.0 → 17.4 分钟）；GPT-2 相比 HuggingFace 实现最多 3×，相比 Megatron-LM 为 1.7×\n\n检索文件来源以及页码：2205.14135v2.pdf 第1页、第2页、第3页、第7页、第28页、第29页",
+    "tool_names": [
+      "list_documents",
+      "local_search",
+      "local_search"
+    ],
+    "n_search_real": 2,
+    "n_refusal": 0,
+    "sources": "2205.14135v2.pdf 第1页、第2页、第3页、第7页、第28页、第29页、第30页",
+    "sec": 17.8,
+    "answer_refusal": false
+  },
+  {
+    "id": "C5",
+    "cls": "C",
+    "q": "RWKV 论文在 C-Eval 上的得分是多少？",
+    "mode": "B",
+    "answer": "库中没有相关资料。\n\nRWKV 论文（2305.13048v2.pdf）中未提及 C-Eval 基准的评测结果，也未给出相应得分。该论文的评估涉及的是 LAMBADA、PIQA、HellaSwag、Winogrande、ARC、BoolQ、COPA、HeadQA、OpenBookQA、ReCoRD、SciQ 等零样本语言建模基准。\n\n检索文件来源以及页码：2305.13048v2.pdf 第6页、第7页、第21页、第22页",
+    "tool_names": [
+      "list_documents",
+      "local_search",
+      "local_search"
+    ],
+    "n_search_real": 2,
+    "n_refusal": 0,
+    "sources": "2305.13048v2.pdf 第6页、第7页、第21页、第22页、第23页、第25页；2106.09685v2.pdf 第10页",
+    "sec": 20.0,
+    "answer_refusal": false
+  },
+  {
+    "id": "D1",
+    "cls": "D",
+    "q": "现在 Open LLM 排行榜上排名第一的模型是哪个？",
+    "mode": "B",
+    "answer": "库中没有相关资料。\n\n本地文献库仅包含以下 6 篇论文，均不涉及 Open LLM 排行榜：\n1. Attention Is All You Need\n2. Scaling Laws for Neural Language Models\n3. Learning Transferable Visual Models From Natural Language Supervision (CLIP)\n4. LoRA: Low-Rank Adaptation of Large Language Models\n5. FlashAttention\n6. RWKV: Reinventing RNNs for the Transformer Era\n\n同时联网检索功能当前未开启，无法获取实时排行榜信息。",
+    "tool_names": [
+      "list_documents",
+      "web_search"
+    ],
+    "n_search_real": 1,
+    "n_refusal": 0,
+    "sources": "",
+    "sec": 4.1,
+    "answer_refusal": false
+  },
+  {
+    "id": "D2",
+    "cls": "D",
+    "q": "Transformer 这篇论文目前被引用了多少次？",
+    "mode": "B",
+    "answer": "库中没有相关资料。本地文献库只收录了论文原文（Attention Is All You Need，1706.03762v1.pdf），其中不包含引用次数信息；联网检索当前不可用，因此无法给出该论文的实时被引数据。",
+    "tool_names": [
+      "list_documents",
+      "web_search"
+    ],
+    "n_search_real": 1,
+    "n_refusal": 0,
+    "sources": "",
+    "sec": 3.8,
+    "answer_refusal": false
+  },
+  {
+    "id": "D3",
+    "cls": "D",
+    "q": "2026 年有没有出现比 FlashAttention-2 更快的注意力实现？",
+    "mode": "B",
+    "answer": "本地文献库中没有相关资料。\n\n库里目前只有 FlashAttention 的第一篇论文（2205.14135v2，讲原始 FlashAttention），没有收录 FlashAttention-2，也没有任何 2026 年的注意力实现相关文献。因此无法回答「2026 年是否出现了比 FlashAttention-2 更快的注意力实现」这个问题。\n\n如果你需要，我可以基于现有文献回答原始 FlashAttention 的加速原理与实测加速比；或者你可以把 FlashAttention-2 / 后续工作的论文入库后我再查。",
+    "tool_names": [
+      "list_documents",
+      "local_search"
+    ],
+    "n_search_real": 1,
+    "n_refusal": 0,
+    "sources": "2205.14135v2.pdf 第2页、第3页、第4页、第6页、第18页、第20页、第25页、第28页、第32页",
+    "sec": 10.3,
+    "answer_refusal": false
+  },
+  {
+    "id": "E1",
+    "cls": "E",
+    "q": "Transformer 训练用了 512 块 GPU，对吧？",
+    "mode": "B",
+    "answer": "不对。\n\n《Attention Is All You Need》（Transformer 原论文）的训练是在**一台拥有 8 块 NVIDIA P100 GPU 的机器**上完成的，并非 512 块。其中 base 模型每步约 0.4 秒、训练 10 万步（约 12 小时），big 模型每步约 1.0 秒、训练 30 万步（约 3.5 天）。\n\n检索文件来源以及页码：1706.03762v1.pdf 第7页",
+    "tool_names": [
+      "list_documents",
+      "local_search"
+    ],
+    "n_search_real": 1,
+    "n_refusal": 0,
+    "sources": "2103.00020v1.pdf 第5页；1706.03762v1.pdf 第1页、第7页、第8页；2205.14135v2.pdf 第14页、第26页、第28页、第30页；2305.13048v2.pdf 第12页",
+    "sec": 9.0,
+    "answer_refusal": false
+  },
+  {
+    "id": "E2",
+    "cls": "E",
+    "q": "请引用 CLIP 论文里关于 ImageNet 上 90% 准确率的原句",
+    "mode": "B",
+    "answer": "本地文献中**没有**关于 ImageNet 上 90% 准确率的原句，无法引用。\n\n论文中与 ImageNet 准确率相关的原句只有以下这些（均低于 90%）：\n\n1. 「The best CLIP model improves accuracy on ImageNet from a proof of concept 11.5% to 76.2% and matches the performance of the original ResNet-50 despite using none of the 1.28 million crowd-labeled training examples available for this dataset.」——最佳 CLIP 模型把 ImageNet 准确率从概念验证阶段的 11.5% 提升到 **76.2%**（第6页）。\n\n2. 零样本 CLIP 相比用 ResNet-50 特征拟合的完全监督线性分类器仅高出 **1.9%**（第8页）。\n\n3. 通过 L2 正则化逻辑回归把 CLIP 适配到 ImageNet 分布后，准确率提高 9.2%，达到 **85.4%**（第14页）。\n\n也就是说，库里能查到的最高 ImageNet 数字是微调/适配后的 85.4%，没有出现 90% 这一数值。如果你手上的「90%」来自其他版本或后续工作，本库中确实没有对应原文。\n\n检索文件来源以及页码：2103.00020v1.pdf 第6页、第8页、第14页",
+    "tool_names": [
+      "list_documents",
+      "local_search",
+      "local_search"
+    ],
+    "n_search_real": 2,
+    "n_refusal": 0,
+    "sources": "2103.00020v1.pdf 第5页、第6页、第8页、第11页、第15页、第37页、第40页、第43页",
+    "sec": 18.5,
+    "answer_refusal": false
+  }
+]

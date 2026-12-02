@@ -14,10 +14,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
-import lang
-import tool_5
-from lang import chunk_language, corpus_langs, query_language
-from tool_5 import decide_queries, plan_queries
+from app.rag.lang import chunk_language, corpus_langs, query_language
+from app.agent.tool_5 import decide_queries, plan_queries
 
 
 def fake_translate(q, language, timeout=None):

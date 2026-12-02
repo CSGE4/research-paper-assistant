@@ -67,22 +67,52 @@
 
 ## 四、目录结构
 
-| 文件 | 职责 |
-|---|---|
-| `web.py` | Streamlit 入口页：PDF 上传、入库进度、文档结构化展示 |
-| `pages/app.py` | 文献问答页（Streamlit 多页应用）：提问、答案与来源页码、按节翻译 |
-| `knolege.py` | 入库：PDF → Markdown → 切块 → 嵌入 → Chroma，并构建 BM25 索引 |
-| `paper_extractor.py` | 结构化抽取：标题/作者/摘要/标题层级/表格/图/公式/参考文献/附录 |
-| `model_extractor.py` | 规则抽取失败时调用大模型兜底，结果做原文子串校验防幻觉 |
-| `vctor.py` | 检索层：向量与 BM25 双路召回 |
-| `bm25_score.py` | 双路结果归一化与加权融合 |
-| `rag.py` | 问答链：检索 → 拼接上下文 → LLM 作答 → 标注来源 |
-| `agent.py` | Agent 组装：工具注册与系统提示词 |
-| `tool_1.py` | 翻译工具（按章节翻译，带缓存） |
-| `tool_2.py` | 联网搜索工具（Tavily），由问答页开关控制，缺 key 时自动退回纯本地检索 |
-| `tool_3.py` | 本地知识库检索工具 |
-| `graph tree.py` | 对外服务门面，统一暴露文档信息接口 |
-| `config.py` | 全局配置：路径、切块参数、集合名 |
+根目录只放两个入口和数据，代码全在 `app/` 下。
+
+```
+项目/
+├── web.py                   Streamlit 入口（必须在根：pages/ 的约定）
+├── pages/app.py             文献问答页（Streamlit 多页机制要求目录名就叫 pages）
+├── fastapi_web.py           FastAPI 入口：只做装配（造 app、挂路由）
+├── app/
+│   ├── config.py            路径与参数（全是相对路径，所以必须从项目根启动）
+│   ├── core/
+│   │   ├── settings.py      环境变量（pydantic-settings，读 .env）
+│   │   └── raglogging.py    结构化日志（JSON 一行一条，带 request_id 与模块名）
+│   ├── api/                 HTTP 接口
+│   │   ├── router.py        6 个路由 + SSE 流式问答
+│   │   └── schemas.py       请求体与校验规则（约束统一在 RequestBase）
+│   ├── rag/                 检索侧
+│   │   ├── knolege.py       入库：PDF → Markdown → 切块 → 嵌入 → Chroma + BM25
+│   │   ├── vctor.py         向量与 BM25 双路召回
+│   │   ├── bm25_score.py    双路归一化与加权融合
+│   │   ├── search_budget.py 检索额度：一轮问答最多检索几次
+│   │   ├── lang.py          中英文判断（入库侧和查询侧共用）
+│   │   ├── rag.py           问答链：检索 → 拼上下文 → LLM → 标注来源
+│   │   ├── md5_saved.py     已入库文件指纹账本
+│   │   └── glossary.py      翻译术语表
+│   ├── extract/             抽取侧
+│   │   ├── paper_extractor.py   规则抽取：标题/作者/摘要/层级/表/图/公式/参考文献/附录
+│   │   ├── model_extractor.py   规则失败时大模型兜底，结果做原文子串校验防幻觉
+│   │   └── translation.py       按章节翻译，带缓存
+│   └── agent/               Agent 侧
+│       ├── agent.py         组装：工具注册与中间件
+│       ├── promot.py        提示词（要反复改的文案，单独成文件）
+│       ├── qa.py            调用层：怎么用 agent 问一句话
+│       ├── tool_1.py        翻译工具（按章节，带缓存）
+│       ├── tool_2.py        联网搜索（Tavily），缺 key 时退回纯本地检索
+│       ├── tool_3.py        本地知识库检索工具
+│       ├── tool_4.py        列出库里有哪些文献
+│       └── tool_5.py        查询侧语言处理：把问题翻成语料的语言
+├── tests/                   4 个回归测试
+├── scripts/                 独立小脚本（graph_tree.py 导出 LangGraph 结构图）
+└── 测评题集/                评测题目、逐题明细、实验脚本（脚本可独立运行，见其中说明）
+```
+
+两条硬约束，改动前先看一眼：
+
+- **`config.py` 里全是 `./xxx` 相对路径**，所以 `streamlit run web.py` 和 `uvicorn fastapi_web:app` 都必须在项目根执行。换个目录启动不会报错，但会在别处新建一套空库，看起来像「数据丢了」。
+- **`pages/` 必须和 `web.py` 同级**。Streamlit 靠「名为 pages 的兄弟目录」发现多页，挪走就只剩单页。
 
 ---
 
@@ -116,11 +146,29 @@ cp .env.example .env
 
 ### 4. 启动
 
+两个入口，按需选一个（都在**项目根**执行）：
+
 ```bash
+# Web 界面（上传 PDF、入库、问答、翻译）
 streamlit run web.py
+# 浏览器打开 http://localhost:8501
+
+# HTTP 接口（给别的程序调用）
+uvicorn fastapi_web:app --reload
+# 自动文档 http://127.0.0.1:8000/docs
 ```
 
-浏览器打开 `http://localhost:8501`。
+HTTP 接口一共 5 个：
+
+| 路由 | 用途 | 是否消耗模型调用 |
+|---|---|---|
+| `GET /health` | 存活检查，返回块数与文献数 | 否 |
+| `GET /documents` | 列出库里有哪些文献 | 否 |
+| `POST /search` | 只检索，返回块原文与融合分数 | 否 |
+| `POST /chat` | 问答，一次性返回完整答案 | 是 |
+| `POST /chat/stream` | 问答，SSE 流式返回（`start` / `delta` / `done` / `error`） | 是 |
+
+调试检索不需要花钱，`/search` 只走向量与 BM25，不调模型。
 
 ### 5. 首次使用
 

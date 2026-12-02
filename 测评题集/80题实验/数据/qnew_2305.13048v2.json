@@ -1,0 +1,47 @@
+[
+  {
+    "id": "R01",
+    "q_zh": "RWKV 在改写注意力机制时，用什么取代了以往基于点积的 token 交互方式？",
+    "q_en": "When RWKV reformulates the attention mechanism, what does it replace the traditional dot-product token interaction with?",
+    "anchor": "channel-directed attention",
+    "page": 2,
+    "quote": "RWKV reformulates the attention mechanism with a variant of linear attention, replacing traditional dot-product token interaction with more effective channel-directed attention.",
+    "fact": "考查 RWKV 用更有效的通道方向注意力（channel-directed attention）取代传统点积式 token 交互这一设计."
+  },
+  {
+    "id": "R02",
+    "q_zh": "论文给出的参数量计算公式中，词表大小 V 取的是多少？",
+    "q_en": "In the parameter-count formula given in the paper, what value is used for the vocabulary size V?",
+    "anchor": "50277",
+    "page": 5,
+    "quote": "The number of parameters for each model is computed using the formula: # parameters = 2 _V D_ + 13 _D_<sup>2</sup> _L_ + _D_ (11 _L_ + 4) where _V_ = 50277 is the vocabulary size, _D_ represents the Model Dimension and _L_ corresponds to the number of layers.",
+    "fact": "考查模型参数量公式中使用的词表规模具体数值（V = 50277）."
+  },
+  {
+    "id": "R03",
+    "q_zh": "为了检验 RWKV 是否和 Transformer 一样遵循相同的缩放律，作者一共训练了多少个不同配置的模型？",
+    "q_en": "To test whether RWKV follows the same scaling law as Transformers, how many models with different configurations did the authors train in total?",
+    "anchor": "45 RWKV models",
+    "page": 6,
+    "quote": "We train 45 RWKV models for a variety of pairs (dataset, parameters) and find that RWKV _does_ follow the same general form of the scaling law that is well established for transformers.",
+    "fact": "考查缩放律实验中训练的模型数量（45 个，覆盖不同数据集与参数规模组合）."
+  },
+  {
+    "id": "R04",
+    "q_zh": "在扩展上下文的微调过程中，序列长度最后被翻倍到多少个 token？",
+    "q_en": "During extended-context finetuning, to how many tokens is the sequence length finally doubled?",
+    "anchor": "8192",
+    "page": 7,
+    "quote": "Specifically, we first double the sequence length from 1024 to 2048 and finetune for 10B tokens from the original pretraining corpus, then we double again to 4096 for 100B tokens from the same corpus, and finally double to 8192 tokens for another 100B tokens from the same corpus.",
+    "fact": "考查扩展上下文微调三步走中最终达到的序列长度 8192 tokens."
+  },
+  {
+    "id": "R05",
+    "q_zh": "作者提出未来可以用什么办法进一步降低 wkvt 那一步的计算开销？",
+    "q_en": "What approach do the authors propose for future work to further reduce the computational cost of the wkvt step?",
+    "anchor": "parallel scan",
+    "page": 8,
+    "quote": "The RWKV computational efficiency can be further improved by applying a parallel scan in the _wkvt_ step to reduce the computational cost to _O_ ( _B_ log( _T_ ) _d_ ).",
+    "fact": "考查未来工作设想：在 wkvt 步骤引入并行扫描（parallel scan）把开销降到 O(B log(T) d)."
+  }
+]

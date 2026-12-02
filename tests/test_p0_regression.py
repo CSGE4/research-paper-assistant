@@ -19,10 +19,10 @@ sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
 # 必须放在 import qa 之前：agent.py 是在模块导入时就拿 config.sqlite_path 建连接的
-import config
+from app import config
 config.sqlite_path = os.path.join(ROOT, "tests", "_p0_memory.db")
 
-import qa
+from app.agent import qa
 
 CASES = [
     ("C3", "CLIP 论文有没有报告中文图文数据上的零样本结果？"),

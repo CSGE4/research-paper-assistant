@@ -1,0 +1,98 @@
+[
+ {
+  "id": "KW1",
+  "paper": "-",
+  "q_zh": "WebText2 数据集有多少 token？",
+  "q_en": "How many tokens are in the WebText2 dataset?",
+  "anchor": "WebText2",
+  "legacy": true
+ },
+ {
+  "id": "KW2",
+  "paper": "-",
+  "q_zh": "CLIP 的 batch size 32,768 是怎么定的？",
+  "q_en": "How was CLIP's batch size of 32,768 determined?",
+  "anchor": "32,768",
+  "legacy": true
+ },
+ {
+  "id": "KW3",
+  "paper": "-",
+  "q_zh": "ViT-L/14 里的 14 指的是什么？",
+  "q_en": "What does the 14 in ViT-L/14 refer to?",
+  "anchor": "ViT-L/14",
+  "legacy": true
+ },
+ {
+  "id": "KW4",
+  "paper": "-",
+  "q_zh": "LoRA 里 r = 64 的结果比 r = 4 好多少？",
+  "q_en": "How much better is r = 64 than r = 4 in LoRA?",
+  "anchor": "r = 64",
+  "legacy": true
+ },
+ {
+  "id": "KW5",
+  "paper": "-",
+  "q_zh": "HellaSwag 上 CLIP 的 zero-shot 准确率是多少？",
+  "q_en": "What is CLIP's zero-shot accuracy on HellaSwag?",
+  "anchor": "HellaSwag",
+  "legacy": true
+ },
+ {
+  "id": "KW6",
+  "paper": "-",
+  "q_zh": "Megatron-LM 实验用的是多大的模型？",
+  "q_en": "How large was the model used in the Megatron-LM experiments?",
+  "anchor": "Megatron",
+  "legacy": true
+ },
+ {
+  "id": "KW7",
+  "paper": "-",
+  "q_zh": "The Pile 数据集有多大？",
+  "q_en": "How large is The Pile dataset?",
+  "anchor": "The Pile",
+  "legacy": true
+ },
+ {
+  "id": "KW8",
+  "paper": "-",
+  "q_zh": "0.4 seconds 说的是每个 step 的什么？",
+  "q_en": "What does 0.4 seconds refer to for each step?",
+  "anchor": "0.4 seconds",
+  "legacy": true
+ },
+ {
+  "id": "KW9",
+  "paper": "-",
+  "q_zh": "E2E NLG Challenge 用的评估指标是什么？",
+  "q_en": "What evaluation metric was used for the E2E NLG Challenge?",
+  "anchor": "E2E NLG",
+  "legacy": true
+ },
+ {
+  "id": "KW10",
+  "paper": "-",
+  "q_zh": "SST-2 上 CLIP 的表现如何？",
+  "q_en": "How does CLIP perform on SST-2?",
+  "anchor": "SST-2",
+  "legacy": true
+ },
+ {
+  "id": "KW11",
+  "paper": "-",
+  "q_zh": "8 NVIDIA P100 这句话说明什么？",
+  "q_en": "What does the phrase 8 NVIDIA P100 indicate?",
+  "anchor": "8 NVIDIA P100",
+  "legacy": true
+ },
+ {
+  "id": "KW12",
+  "paper": "-",
+  "q_zh": "300,000 steps 是哪个模型训练的步数？",
+  "q_en": "The 300,000 steps refer to the training steps of which model?",
+  "anchor": "300,000",
+  "legacy": true
+ }
+]

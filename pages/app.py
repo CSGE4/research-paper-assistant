@@ -14,7 +14,7 @@ from langchain.messages import HumanMessage
 
 # 检索次数的口径必须和 agent 那边一致，所以常量、工具名单、拒绝文本的判定
 # 全部从 search_budget 取，不在这里另写一份。
-from search_budget import MAX_RETRIEVAL, SEARCH_TOOL_NAMES, is_refusal, LIMIT_NOTICE
+from app.rag.search_budget import SEARCH_TOOL_NAMES, is_refusal, LIMIT_NOTICE
 
 
 @st.cache_resource
@@ -26,7 +26,7 @@ def get_agent():
     智能体只有一个：联网那件事靠 invoke 时传的 context 换提示词，
     不另外建 agent，所以这里不带参数。
     """
-    from agent import main_agent
+    from app.agent.agent import main_agent
     return main_agent
 
 

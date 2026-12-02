@@ -3,6 +3,10 @@
 .env
 *.env
 !.env.example
+# 手工备份的 .env 同样含明文密钥；清 .env 时自动生成的备份默认落在仓库根，
+# 忘了挪走就会被 git status 看到，所以这里一并挡掉
+.env.bak*
+*.env.bak*
 # 本地开发如果建了 secrets.toml，同样不能进仓库（线上在 Streamlit Cloud 面板里填）
 .streamlit/secrets.toml
 
@@ -17,6 +21,9 @@ translate.json
 translate_cache.json
 # tests/ 跑回归时用的临时会话库，会话 id 都是 p0check-*，没保留价值
 tests/_p0_memory.db*
+# 测评脚本的中间产物（约 43 MB：向量库副本、结果 npz/json）。
+# 脚本可以从这里读，但不提交；要复现就先重跑 测评题集 里标注为「生成」的脚本。
+测评题集/_eval_run/
 
 # ==================== 论文原件 ====================
 # 演示用的样例论文请放 demo/ 目录，下面一行会放行它

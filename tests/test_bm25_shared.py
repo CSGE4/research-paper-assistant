@@ -29,7 +29,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
-import config
+from app import config
 
 # 必须在 import knolege 之前改掉：Knolege.load_cache 会按这个路径读写。
 # 指向临时目录，测试里所有落盘都不会碰项目的 bm25.pkl。
@@ -37,7 +37,7 @@ _TMPDIR = tempfile.mkdtemp(prefix="bm25_shared_test_")
 config.bm25_cache = os.path.join(_TMPDIR, "bm25_test.pkl")
 
 import jieba
-from knolege import Knolege
+from app.rag.knolege import Knolege
 
 
 def reset():

@@ -1,0 +1,110 @@
+[
+  {
+    "id": "KW1",
+    "q": "WebText2 数据集有多少 token？",
+    "pages": 10,
+    "skipped": false,
+    "vec": 1,
+    "cur": 1,
+    "new": 1
+  },
+  {
+    "id": "KW2",
+    "q": "CLIP 的 batch size 32,768 是怎么定的？",
+    "pages": 3,
+    "skipped": false,
+    "vec": 2,
+    "cur": 4,
+    "new": 4
+  },
+  {
+    "id": "KW3",
+    "q": "ViT-L/14 里的 14 指的是什么？",
+    "pages": 6,
+    "skipped": false,
+    "vec": 1,
+    "cur": 1,
+    "new": 1
+  },
+  {
+    "id": "KW4",
+    "q": "LoRA 里 r = 64 的结果比 r = 4 好多少？",
+    "pages": 4,
+    "skipped": false,
+    "vec": 4,
+    "cur": 1,
+    "new": 2
+  },
+  {
+    "id": "KW5",
+    "q": "HellaSwag 上 CLIP 的 zero-shot 准确率是多少？",
+    "pages": 5,
+    "skipped": false,
+    "vec": null,
+    "cur": null,
+    "new": null
+  },
+  {
+    "id": "KW6",
+    "q": "Megatron-LM 实验用的是多大的模型？",
+    "pages": 12,
+    "skipped": false,
+    "vec": 3,
+    "cur": 1,
+    "new": 1
+  },
+  {
+    "id": "KW7",
+    "q": "The Pile 数据集有多大？",
+    "pages": 7,
+    "skipped": false,
+    "vec": 1,
+    "cur": 1,
+    "new": 1
+  },
+  {
+    "id": "KW8",
+    "q": "0.4 seconds 说的是每个 step 的什么？",
+    "pages": 1,
+    "skipped": false,
+    "vec": null,
+    "cur": null,
+    "new": null
+  },
+  {
+    "id": "KW9",
+    "q": "E2E NLG Challenge 用的评估指标是什么？",
+    "pages": 5,
+    "skipped": false,
+    "vec": 1,
+    "cur": 1,
+    "new": 1
+  },
+  {
+    "id": "KW10",
+    "q": "SST-2 上 CLIP 的表现如何？",
+    "pages": 6,
+    "skipped": false,
+    "vec": 1,
+    "cur": 1,
+    "new": 1
+  },
+  {
+    "id": "KW11",
+    "q": "8 NVIDIA P100 这句话说明什么？",
+    "pages": 1,
+    "skipped": false,
+    "vec": null,
+    "cur": null,
+    "new": null
+  },
+  {
+    "id": "KW12",
+    "q": "300,000 steps 是哪个模型训练的步数？",
+    "pages": 1,
+    "skipped": false,
+    "vec": 3,
+    "cur": 1,
+    "new": 1
+  }
+]

@@ -1,0 +1,389 @@
+"""HTTP 路由：解析请求、调业务函数、把结果变成 JSON 或 SSE。
+
+━━ 一次请求的完整路径 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    客户端 POST /search {"query": "LoRA", "k": 2}
+        │
+        ├─ uvicorn 收到 HTTP 请求
+        ├─ Starlette 按路径找路由，找到下面 search() 这个函数
+        ├─ FastAPI 把 JSON 体交给 schemas.SearchRequest 校验
+        │     不合格 → 直接返回 422，函数体一行都不执行
+        │     合格   → 得到一个 SearchRequest 对象
+        ├─ 调用 _search_service().result_search(...)   ← 真正的业务
+        ├─ 把返回的 list[dict] 拼成想要的 JSON 结构
+        └─ FastAPI 转成 JSON、加 200、发回客户端
+
+    这个文件只负责上面第 3 步到第 6 步之间的「翻译」工作，
+    业务逻辑一行都没有：
+        检索 在 app/rag/vctor.py
+        问答 在 app/agent/qa.py
+        智能体 在 app/agent/agent.py
+        请求体的字段与约束 在 app/api/schemas.py
+
+━━ 为什么本文件不自己造 app ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    这里只提供一个 router 对象，由 fastapi_web.py 挂到 app 上。
+    好处有两个：
+      1. 加 CORS、中间件、全局异常处理时，改的是装配层，不用在两百行路由里翻位置
+      2. 测试可以把 router 挂到一个临时 app 上，不用启动整个入口
+
+━━ 为什么所有业务 import 都写在函数里 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    vctor 被 import 的那一刻就会打开 Chroma、加载 bm25.pkl、建 DashScope 客户端；
+    agent 被 import 的那一刻会建 sqlite 连接、造模型对象。
+    如果写在模块顶层，会有两个后果：
+      1. uvicorn --reload 每次改代码都重启进程，于是每改一个字就要重新付这 1~2 秒
+         （打开向量库、读 1.2 MB 的 bm25.pkl、重新建 BM25 索引）
+      2. .env 还没读就先建客户端，会拿到空 key，报一个跟真实原因无关的错
+    所以用 lru_cache 做成「第一次真正用到才建」，见下面的单例区。
+"""
+
+import functools
+import json
+import uuid
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import RedirectResponse, StreamingResponse
+
+from app.api.schemas import ChatRequest, SearchRequest
+from app.rag.search_budget import LIMIT_NOTICE, is_refusal
+
+# 路由表本体。所有 @router.get / @router.post 都注册在这上面，
+# 最后由 fastapi_web.py 里的 app.include_router(router) 挂出去。
+router = APIRouter()
+
+
+# ══════════════════════════════════════════════════════════════════
+# 单例区
+#
+# lru_cache(maxsize=1) 在这里当「延迟加载的全局变量」用：
+#   第一次调用 → 执行函数体，把结果缓存起来
+#   之后每次调用 → 直接返回同一个对象，函数体不再执行
+# maxsize=1 表示只缓存一个结果，正好对应「全局只有一个」。
+#
+# 为什么不直接写成模块级的 `SERVICE = build()`：
+#   那就又回到「import 时就要构建」的老问题，--reload 一次付一次代价。
+# 为什么不用全局变量 + if None 判断：
+#   效果一样，但 lru_cache 不用自己管理状态，也没有「两个线程同时进来建两个」的竞态
+#   （lru_cache 内部加锁；虽然这里单进程单线程也碰不到，但不必留这个坑）。
+# ══════════════════════════════════════════════════════════════════
+@functools.lru_cache(maxsize=1)
+def _search_service():
+    """检索层。构造一次要打开向量库、加载 bm25.pkl，所以全程只建一个。
+
+    返回的是 vctor_story_search 的实例（注意它名字长得像函数，其实是个类）。
+    这个实例内部持有着 Chroma 客户端和 BM25 索引，重建一次要 1~2 秒，
+    所以绝对不能在每次请求里新建。
+    """
+    from app.rag import vctor
+    return vctor.vctor_story_search()
+
+
+@functools.lru_cache(maxsize=1)
+def _main_agent():
+    """智能体。agent.py 里 main_agent 已经是造好的对象，这里只是延迟 import。
+
+    注意 import 这个动作本身就有成本：app.agent.agent 在模块级会连 sqlite、
+    造 ChatOpenAI 对象。所以这里延迟的是 import，不是「造 agent」。
+    """
+    from app.agent.agent import main_agent
+    return main_agent
+
+
+# ══════════════════════════════════════════════════════════════════
+# 会话 id
+# ══════════════════════════════════════════════════════════════════
+def _new_thread_id():
+    """生成一个新的会话 id：8 位十六进制，例如 "a3f9c1d2"。
+
+    这个 id 决定了「接哪一段对话记忆」——它会被传给 LangGraph 的 SqliteSaver，
+    作为 sqlite.db 里 checkpoints / writes 两张表的分区键。
+    同一个 id = 接上之前那段对话；换一个 = 完全失忆重来。
+    （完整机制见 app/api/schemas.py 里 ChatRequest.thread_id 那段注释。）
+
+    为什么取 8 位：
+      uuid4 是 32 位十六进制，截前 8 位约 43 亿种可能，对单人使用的库完全够，
+      而且日志、截图、手抄都方便。碰撞会导致两段对话串味，概率极低但不为零。
+
+    为什么和 pages/app.py 保持一致：
+      页面那边也用 `str(uuid.uuid4())[:8]`。两边格式一样，
+      日志里看到 8 位 id 就能立刻判断是哪条路产生的。
+    """
+    return uuid.uuid4().hex[:8]
+
+
+# ══════════════════════════════════════════════════════════════════
+# 路由
+#
+# 一共 6 个。前 3 个只读、不花钱；后 3 个里 /chat 和 /chat/stream 会调模型。
+#   GET  /            跳转到 /docs（方便手点，不进 OpenAPI 文档）
+#   GET  /health      存活检查 + 库状态          不花钱
+#   GET  /documents   列出库里有哪些文献          不花钱
+#   POST /search      只检索，不生成              不花钱  ← 调检索参数时用这个
+#   POST /chat        同步问答，等完整回答        花钱
+#   POST /chat/stream 流式问答（SSE）             花钱
+# ══════════════════════════════════════════════════════════════════
+@router.get("/", include_in_schema=False)
+def index():
+    """根路径直接送去交互文档，访问 127.0.0.1:8000 不至于看到一片 404。
+
+    `include_in_schema=False` 是把它排除在 /docs 的接口列表之外——
+    它不是一个业务接口，只是个人工访问时的跳板，列进文档反而占位置。
+    RedirectResponse 默认返回 307（临时重定向），会保留原来的请求方法，
+    对 GET 来说和 302 没区别。
+    """
+    return RedirectResponse("/docs")
+
+
+@router.get("/health", summary="存活检查 + 库状态")
+def health():
+    """给部署探针用的接口，顺便回答「库里有多少东西」。
+
+    返回里三个字段的来历：
+      chunks     向量库里实际有多少条记录（数 ids 的长度，不依赖文件）
+      documents  结构化结果文件里有几篇（读 chroma_structured.json）
+      model      当前用的对话模型名。这里是硬编码的字符串，改模型时记得同步改
+                 （它只是个展示字段，不影响实际调用——真正用哪个模型在
+                  app/agent/agent.py 里构造 ChatOpenAI 的地方）
+
+    注意第一次调用有成本：会把向量库和 BM25 索引加载起来（约 1~2 秒），
+    之后走 _search_service() 的单例，不再重复。所以探针第一次探可能稍慢，
+    这是正常的，不是接口卡了。
+    """
+    from app.extract.paper_extractor import load_structured
+
+    ids = _search_service().get_all()["ids"]
+    return {
+        "status": "ok",
+        "chunks": len(ids),
+        "documents": len(load_structured() or {}),
+        "model": "qwen3.8-flash",
+    }
+
+
+@router.get("/documents", summary="库里有哪些文献")
+def documents():
+    """只读结构化结果文件，不碰向量库、不调模型，毫秒级返回。
+
+    和 /health 的区别：/health 要打开向量库（1~2 秒），这个只读一个 JSON 文件。
+    所以想探活优先用 /health（它验证的是「检索层能不能用」），
+    只想列表格用这个（不触发任何重初始化）。
+
+    返回里 title 可能为 None：结构化抽取认不出的标题就是 None，
+    不要当成空字符串——前端据此决定要不要显示标题。
+    """
+    from app.extract.paper_extractor import load_structured
+
+    docs = load_structured() or {}
+    items = []
+    for name in sorted(docs):
+        info = docs.get(name) or {}
+        title = info.get("title") or {}
+        items.append({
+            "name": name,
+            "title": (title.get("value") or "").strip() or None,
+            "page_count": info.get("page_count"),
+        })
+    return {"count": len(items), "documents": items}
+
+
+@router.post("/search", summary="只检索，不生成回答")
+def search(req: SearchRequest):
+    """两路召回 + 融合排序，返回 Top-k 文本块。
+
+    为什么这个接口值得单独存在：
+      它不调用大模型，所以便宜、快（实测 0.5~1.3 秒），而且结果完全可复现。
+      调 α、调切块、换 embedding 时，用它看「召回到底对不对」，
+      比对着一段生成出来的答案猜要可靠得多。花不花钱这件事差别很大——
+      /chat 一次可能 10~20 秒、几个 token 费用，这个接口一秒内出结果且零成本。
+
+    返回三个分数的用途（结果看起来怪的时候靠它们定位问题）：
+      final_score  = 0.2 × f(bm25) + 0.8 × 余弦，最终的排序依据
+      vec_score    向量那一路的余弦相似度，0.7 以上通常算语义接近
+      bm25_score   关键词那一路的原始分（已归一化过）。它会大量出现 0.0，
+                   含义是「这块没被 BM25 那一路召回」，不是「完全不相关」
+
+    出错时返回 502 而不是 500：
+      检索失败几乎都是上游（向量库、embedding 接口）的问题，
+      502 表达的是「我这个网关背后的下游坏了」，比自己内部出 bug 更准确。
+      detail 里带上异常类型，方便区分是网络问题还是代码问题。
+    """
+    try:
+        hits = _search_service().result_search(req.query, k=req.k)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail="检索失败：%s: %s" % (type(e).__name__, e))
+
+    return {
+        "query": req.query,
+        "count": len(hits),
+        "results": [
+            {
+                "final_score": round(hit["final_score"], 4),
+                "vec_score": round(hit["vec_score"], 4),
+                "bm25_score": round(hit["bm25_score"], 4),
+                "source": hit["metadata"].get("source"),
+                "page": hit["metadata"].get("page_number"),
+                "language": hit["metadata"].get("language"),
+                "text": hit["text"],
+            }
+            for hit in hits
+        ],
+    }
+
+
+@router.post("/chat", summary="问一句，等完整回答")
+def chat(req: ChatRequest):
+    """同步问答：跑完一轮，一次性返回最后那句话。
+
+    走 qa.ask() 而不是直接调 agent，原因是 qa.ask 多做了一件事：
+    把「撞到检索次数上限」时中间件吐出的那句英文
+        'local_search' tool call limit reached: run limit exceeded (7/6 calls)
+    换成中文提示。不换的话那句话会直接变成最终答案显示给用户。
+
+    返回 {thread_id, answer}：
+      thread_id 一定要留着。下一轮多带对话时把它原样传回来，
+      否则服务端会当成新会话，模型就「忘了」刚才聊过什么。
+      （第一次请求不传它，这里会自动生成并返回。）
+
+    耗时：一次问答实测 10~20 秒；要查表、反复换关键词的问题可能一分钟以上。
+    所以这个接口不适合拿来做「输入即搜索」的交互，那种场景用 /chat/stream。
+
+    出错时 502，detail 带上异常类型和消息。不吞异常：
+    排查问题时最怕的是「返回了个看起来正常的空字符串」。
+    """
+    from app.agent.qa import ask
+
+    # 客户端没带 id 就新开一个。注意 `or` 的含义：None 和 "" 都会走到新建分支——
+    # 但 schemas 里已经把空串挡在 422 了，所以这里实际只会是 None 触发。
+    thread_id = req.thread_id or _new_thread_id()
+    try:
+        answer = ask(req.question, thread_id, use_web=req.use_web)
+    except Exception as e:
+        raise HTTPException(
+            status_code=502,
+            detail="这一轮没有跑完：%s: %s" % (type(e).__name__, e),
+        )
+    return {"thread_id": thread_id, "answer": answer}
+
+
+@router.post("/chat/stream", summary="问一句，边生成边返回（SSE）")
+def chat_stream(req: ChatRequest):
+    """流式问答，Content-Type 是 text/event-stream。
+
+    ── 事件序列 ──────────────────────────────────────────────────
+        start   {"thread_id": ..., "use_web": ...}   连接建立，先告诉你会话 id
+        delta   {"text": "..."}                      正文片段，可能几十条
+        done    {"thread_id": ..., "answer": "完整回答"}
+        error   {"error": "..."}                     出错时替代 done
+
+        start 一定要放在最前面：客户端可能在第一段正文之前就要显示会话 id，
+        而且如果这一轮中途断了，也只有 start 里那个 id 能拿去续接。
+
+    ── 客户端例子 ────────────────────────────────────────────────
+        curl -N -X POST http://127.0.0.1:8000/chat/stream \\
+             -H "Content-Type: application/json" \\
+             -d "{\\"question\\":\\"LoRA 的秩 r 一般取多少？\\"}"
+        -N 是关掉 curl 的缓冲，不加的话你看到的还是「一次性吐完」。
+
+    ── 两个响应头各自解决什么 ────────────────────────────────────
+        Cache-Control: no-cache    别让浏览器/中间层把这个流缓存下来，
+                                   否则第二次请求可能收到上一次的旧内容
+        X-Accel-Buffering: no      专给 nginx 的。不写它，nginx 会先把整个流
+                                   缓冲完再一起发，症状和同步接口一模一样——
+                                   日志里能看到分片生成，浏览器却干等到最后
+    """
+    thread_id = req.thread_id or _new_thread_id()
+    return StreamingResponse(
+        _events(req, thread_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# ══════════════════════════════════════════════════════════════════
+# SSE 实现
+#
+# SSE（Server-Sent Events）的协议就一句话：
+#   一个 HTTP 响应不结束，服务端一直往里写「一条一条记录」，客户端读到一条处理一条。
+#
+# 一条记录的格式（注意空行是分隔符，不能省）：
+#     event: delta\\n          ← 事件名，客户端按它决定怎么处理
+#     data: {"text":"答"}\\n   ← 内容，必须是字符串（所以这里要 json.dumps）
+#     \\n                      ← 空行 = 这条记录结束
+#
+# 实际发出去的字节长这样（一次 delta）：
+#     event: delta\\ndata: {"text": "LoRA "}\\n\\n
+#
+# 和 WebSocket 的区别：SSE 是单向的（服务端 → 客户端）、纯文本、走普通 HTTP，
+# 不需要握手升级、不需要心跳。这里只需要「服务端慢慢说」，用 SSE 就够了。
+# ══════════════════════════════════════════════════════════════════
+def _sse(event, data):
+    """把一条事件拼成 SSE 的字节格式。
+
+    data 用 ensure_ascii=False：中文直接发原文，不转成 \\uXXXX。
+    转成转义序列虽然也合法，但抓包和日志里全是乱码，排查时很痛苦；
+    而且体积会大 5 倍左右（一个汉字变成 6 个字符）。
+    """
+    return "event: %s\ndata: %s\n\n" % (event, json.dumps(data, ensure_ascii=False))
+
+
+def _events(req, thread_id):
+    """同步生成器：把 agent 的流式输出翻译成 SSE 事件。
+
+    为什么这里不能写成 async def：
+      agent.stream 是阻塞调用（内部同步等模型返回）。如果写成 async def，
+      它会占住事件循环，整个服务在这几秒里没法处理别的请求。
+      写成普通函数返回同步生成器，Starlette 会自动把它放进线程池逐条取，
+      每条 yield 之间不占用事件循环。这是「用同步写法拿到并发安全」的标准做法。
+
+    为什么只取 langgraph_node == "model"：
+      stream_mode="messages" 会把图里每个节点产出的消息都吐出来。
+      工具节点（local_search）产出的内容是检索到的原文块，几千字，
+      用户不需要看到它们——直接转发的话页面上会先刷一大段论文原文。
+      "model" 是真正生成回答的那个节点。
+
+    为什么跳过带 tool_call_chunks 的块：
+      模型决定调工具时也会产出正文，通常是「让我先查一下」这类过渡语。
+      这些不进入最终答案，转发出去会变成一句莫名其妙的半截话。
+
+    为什么撞上限的替换放在这里而不是每吐一条时判断：
+      中间件那句英文提示是完整答案的一部分，只有等整段收完才知道它是不是「没答出来」。
+      所以先攒进 answer，最后用和 qa.ask 完全相同的 is_refusal 判一次。
+      两条路共用同一个判定函数，才不会出现「同步接口说人话、流式接口说英文」。
+    """
+    from langchain.messages import HumanMessage
+
+    yield _sse("start", {"thread_id": thread_id, "use_web": req.use_web})
+
+    answer = ""
+    try:
+        for chunk, meta in _main_agent().stream(
+            {"messages": [HumanMessage(req.question)]},
+            # config 里的 thread_id 决定接哪段记忆，和 /chat 的身份必须一致
+            config={"configurable": {"thread_id": thread_id}},
+            # context 是这一轮的行为开关，use_web 会被 pick_prompt 读走，
+            # 决定用「只查库」还是「允许联网」那套提示词
+            context={"use_web": req.use_web},
+            stream_mode="messages",
+        ):
+            # 只取 model 节点：工具节点的内容（检索到的原文块）不是给用户看的
+            if meta.get("langgraph_node") != "model":
+                continue
+            # 带 tool_call_chunks 说明这一轮在点工具，它的正文只是「让我先查一下」这类过渡语
+            if getattr(chunk, "tool_call_chunks", None):
+                continue
+            piece = chunk.content
+            if not piece:
+                continue
+            # 有的模型把 content 返回成分段列表（多模态格式），统一转成字符串
+            if not isinstance(piece, str):
+                piece = str(piece)
+            answer += piece
+            yield _sse("delta", {"text": piece})
+    except Exception as e:
+        # 流已经开始了（200 和响应头都发出去了），没法再改 HTTP 状态码，
+        # 只能用一条 error 事件告诉客户端「后面没有了，这是原因」。
+        yield _sse("error", {"error": "%s: %s" % (type(e).__name__, e)})
+        return
+
+    # 和 qa.ask 用同一个判定函数：撞上限的提示只在一处定义，两条路口径才对得上
+    if answer and is_refusal(answer):
+        answer = LIMIT_NOTICE
+    yield _sse("done", {"thread_id": thread_id, "answer": answer})

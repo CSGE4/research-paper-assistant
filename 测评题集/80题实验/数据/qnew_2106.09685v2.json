@@ -1,0 +1,56 @@
+[
+    {
+        "id": "L01",
+        "q_zh": "论文以 GPT-3 175B 为例说明，即使权重矩阵的完整秩高达多少，LoRA 只要用极低的秩（一到二）就够用了？",
+        "q_en": "Using GPT-3 175B as an example, the paper shows that a very low rank (one or two) suffices even when the full rank is as high as what value?",
+        "anchor": "12,288",
+        "page": 2,
+        "quote": "Using GPT-3 175B as an example, we show that a very low rank (i.e., _r_ in Figure 1 can be one or two) suffices even when the full rank (i.e., _d_ ) is as high as 12,288, making LoRA both storage- and compute-efficient.",
+        "fact": "考查论文给出的 GPT-3 全秩维度数值 12,288，用以说明极低秩已足够"
+    },
+    {
+        "id": "L02",
+        "q_zh": "当模型需要分片部署时，适配层带来的额外深度会引入更多同步 GPU 操作，文中举了哪两种操作作为例子？",
+        "q_en": "When the model has to be sharded, the extra depth introduced by adapter layers requires more synchronous GPU operations; which two operations does the paper name as examples?",
+        "anchor": "AllReduce",
+        "page": 3,
+        "quote": "This problem gets worse when we need to shard the model as done in Shoeybi et al. (2020); Lepikhin et al. (2020), because the additional depth requires more synchronous GPU operations such as AllReduce and Broadcast, unless we store the adapter parameters redundantly many times.",
+        "fact": "考查分片场景下适配层额外深度带来的同步通信开销，例子是 AllReduce 与 Broadcast"
+    },
+    {
+        "id": "L03",
+        "q_zh": "在 GPT-3 175B 上，LoRA 把训练时的显存占用从多少降低到了 350GB？",
+        "q_en": "On GPT-3 175B, from what value does LoRA reduce the VRAM consumption during training down to 350GB?",
+        "anchor": "1.2TB",
+        "page": 5,
+        "quote": "On GPT-3 175B, we reduce the VRAM consumption during training from 1.2TB to 350GB.",
+        "fact": "考查 LoRA 在 GPT-3 175B 上把训练显存从 1.2TB 降到 350GB"
+    },
+    {
+        "id": "L04",
+        "q_zh": "在 baseline 里，哪个方法通过丢弃一部分适配层来换取更高的效率？",
+        "q_en": "Among the baselines, which method drops some adapter layers in exchange for greater efficiency?",
+        "anchor": "AdapterDrop",
+        "page": 6,
+        "quote": "We also include another baseline call AdapterDrop (R¨uckl´e et al., 2020) which drops some adapter layers for greater efficiency ( **Adapter**<sup>**D**</sup> ).",
+        "fact": "考查 AdapterDrop 这一 baseline 的做法：丢弃部分适配层以提升效率"
+    },
+    {
+        "id": "L05",
+        "q_zh": "论文在 GLUE 上评估的 DeBERTa XXL 模型一共有多少参数？",
+        "q_en": "How many parameters does the DeBERTa XXL model evaluated on GLUE have?",
+        "anchor": "1.5B",
+        "page": 7,
+        "quote": "We evaluate if LoRA can still match the performance of a fully fine-tuned DeBERTa XXL (1.5B) on GLUE.",
+        "fact": "考查被评估的 DeBERTa XXL 规模为 1.5B 参数"
+    },
+    {
+        "id": "L06",
+        "q_zh": "相关工作里提到的 COMPACTER 用了哪种数学运算来参数化适配层？",
+        "q_en": "Which mathematical operation does the paper say COMPACTER uses to parametrize adapter layers?",
+        "anchor": "Kronecker",
+        "page": 9,
+        "quote": "A comtenporary extension of adapter is COMPACTER (Mahabadi et al., 2021), which essentially parametrizes the adapter layers using Kronecker products with some predetermined weight sharing scheme.",
+        "fact": "考查 COMPACTER 用 Kronecker 积参数化适配层、并配合预设的权重共享方案"
+    }
+]

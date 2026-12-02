@@ -1,0 +1,65 @@
+[
+ {
+  "id": "T01",
+  "page": 2,
+  "anchor": "Extended Neural GPU",
+  "q_zh": "论文背景一节列举了几个把卷积网络作为基本模块、可以并行计算所有位置表示的模型，其中排在第一个的是哪个模型？",
+  "q_en": "In the background section, the paper lists several models that use convolutional neural networks as the basic building block and compute representations for all positions in parallel. Which model is listed first among them?",
+  "fact": "考查背景部分提到的以卷积为基础的模型 Extended Neural GPU（与 ByteNet、ConvS2S 并列）",
+  "quote": "The goal of reducing sequential computation also forms the foundation of the Extended Neural GPU [21], ByteNet [16] and ConvS2S [9], all of which use convolutional neural networks as basic building block, computing hidden representations in parallel for all input and output positions."
+ },
+ {
+  "id": "T02",
+  "page": 3,
+  "anchor": "offset by one position",
+  "q_zh": "解码器里那层掩码，加上输出嵌入所做的位置平移，一起保证了对第 i 个位置的预测只依赖它之前已知的输出。这里的平移是怎么做的？",
+  "q_en": "In the decoder, the masking together with a shift applied to the output embeddings ensures that the prediction for position i depends only on the known outputs before it. How are the output embeddings shifted?",
+  "fact": "考查解码器输出嵌入向右偏移一位、配合掩码保证自回归性质的做法",
+  "quote": "This masking, combined with fact that the output embeddings are offset by one position, ensures that the predictions for position _i_ can depend only on the known outputs at positions less than _i_ ."
+ },
+ {
+  "id": "T03",
+  "page": 4,
+  "anchor": "8 parallel attention layers",
+  "q_zh": "模型里多头注意力一共开了多少路并行计算，每一路的维度又是多少？",
+  "q_en": "How many parallel attention layers (heads) does the model use, and what is the dimensionality of each head?",
+  "fact": "考查多头注意力实际采用 8 个头、每头维度 64 的设定",
+  "quote": "In this work we employ _h_ = 8 parallel attention layers, or heads."
+ },
+ {
+  "id": "T04",
+  "page": 5,
+  "anchor": "inner-layer has dimension 2048",
+  "q_zh": "编码器和解码器每层里那个逐位置的前馈网络，内部隐藏层的维度设成了多少？",
+  "q_en": "What is the inner-layer dimension of the position-wise feed-forward network contained in each encoder and decoder layer?",
+  "fact": "考查逐位置前馈网络内部层维度为 2048",
+  "quote": "and the inner-layer has dimension 2048."
+ },
+ {
+  "id": "T05",
+  "page": 6,
+  "anchor": "constant number of sequentially executed operations",
+  "q_zh": "作者比较不同层的计算复杂度和最大路径长度时指出，自注意力层把任意两个位置连接起来需要多少次顺序执行的操作？",
+  "q_en": "When comparing per-layer complexity and maximum path length across layer types, how many sequentially executed operations does a self-attention layer need to connect any two positions?",
+  "fact": "考查自注意力层连接任意两位置只需常数次（O(1)）顺序操作",
+  "quote": "a self-attention layer connects all positions with a constant number of sequentially executed operations"
+ },
+ {
+  "id": "T06",
+  "page": 8,
+  "anchor": "last 20 checkpoints",
+  "q_zh": "对于那些更大的模型，最终报告的结果是对最后多少个检查点取平均得到的？",
+  "q_en": "For the bigger models, the final reported results were obtained by averaging how many of the last checkpoints?",
+  "fact": "考查 big 模型对最后 20 个检查点做权重平均",
+  "quote": "For the big models, we averaged the last 20 checkpoints."
+ },
+ {
+  "id": "T07",
+  "page": 9,
+  "anchor": "16K tokens",
+  "q_zh": "做英语成分句法分析时，只用华尔街日报那部分数据训练的版本，词表规模有多大？",
+  "q_en": "In the English constituency parsing experiments, what vocabulary size was used for the WSJ-only setting?",
+  "fact": "考查句法分析 WSJ-only 设置使用 16K 词表",
+  "quote": "We used a vocabulary of 16K tokens for the WSJ only setting and a vocabulary of 32K tokens for the semi-supervised setting."
+ }
+]

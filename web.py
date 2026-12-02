@@ -27,15 +27,14 @@ try:
 except Exception:
     # 本地跑的时候没有 secrets.toml，这里会抛异常，忽略即可 —— 本地读的是 .env
     pass
-from knolege import *
+from app.rag.knolege import *
 import json
 import re
 import json
 import re
 import pandas as pd
-from functools import lru_cache
-from paper_extractor import DocumentParser, load_structured
-from vctor import vctor_story_search
+from app.extract.paper_extractor import load_structured
+from app.rag.vctor import vctor_story_search
 
 def clean_cell(value):
     """把 pymupdf4llm 残留的 markdown 标记去掉。
