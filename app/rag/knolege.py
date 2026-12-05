@@ -10,7 +10,6 @@ import jieba
 import json
 import numpy as np
 from sklearn.metrics.pairwise import cosine_similarity
-from dotenv import load_dotenv
 from app.rag.md5_saved import *
 from langchain_experimental.text_splitter import SemanticChunker
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -18,7 +17,7 @@ from langchain_community.embeddings import DashScopeEmbeddings
 # 语言判断放在 lang.py：入库（这里）和查询（tool_5）都要用同一套判断，
 # 各写一份迟早会不一致。lang.py 只依赖 re，不会有循环导入。
 from app.rag.lang import chunk_language
-load_dotenv()
+from app.core.settings import setting
 
 # 本文件是「入库链」的全部实现：一份 PDF 进来，最后写成六个地方。
 #
@@ -67,7 +66,7 @@ class Knolege:
         self.load_cache()
         self.embeddings = DashScopeEmbeddings(
             model="text-embedding-v4",
-            dashscope_api_key=os.getenv("DASHSCOPE_API_KEY")
+            dashscope_api_key=setting.model.a_li_yun_api_key
         )
         self.chroma=Chroma(
             collection_name=config.collections_name,

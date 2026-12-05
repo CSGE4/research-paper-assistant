@@ -1379,7 +1379,6 @@ class PaperExtractor:
     def __init__(self, vector=None, config=None):
         self.vector = vector or self._default_vector()
         self.parser = DocumentParser(config)
-        self._assembler = None
         self._cache = {}
         # 入库时落盘的结构化结果缓存
         self._structured = {}
@@ -1423,14 +1422,6 @@ class PaperExtractor:
 
     def raw_designate(self, filename):
         return self.vector.get_designate(filename)
-
-    def list_sources(self):
-        """优先用结构化记录的文件名；再并入只在向量库里的文件。"""
-        names = set(self._load_structured().keys())
-        if self._assembler is None:
-            self._assembler = ChunkAssembler(self.raw_all())
-        names.update(self._assembler.sources())
-        return sorted(names)
 
     def _parse_docs(self, docs):
         asm = ChunkAssembler(docs)
@@ -1488,27 +1479,6 @@ class PaperExtractor:
             result.pop("sections", None)
         return result
 
-    def get_table(self, filename=None):
-        """只取表格：指定文件返回 list，否则返回 {文件名: list}。"""
-        data = self.get(filename, include_sections=False)
-        if filename is not None:
-            return data["tables"] if data else []
-        return {k: v["tables"] for k, v in data.items()}
-
-    def get_heading(self, filename=None):
-        """只取标题层级。"""
-        data = self.get(filename, include_sections=False)
-        if filename is not None:
-            return data["headings"] if data else {}
-        return {k: v["headings"] for k, v in data.items()}
-
-    def get_formula(self, filename=None):
-        """只取公式。"""
-        data = self.get(filename, include_sections=False)
-        if filename is not None:
-            return data["formulas"] if data else []
-        return {k: v["formulas"] for k, v in data.items()}
-
     def summary(self, filename=None):
         """精简总览：标题/作者/摘要长度/各级标题数/表图公式参考文献附录计数。"""
         data = self.get(filename, include_sections=False)
@@ -1529,19 +1499,6 @@ class PaperExtractor:
                 "pages": "%s-%s" % (d.get("page_start"), d.get("page_end")),
             }
         return {k: one(v) for k, v in items.items()}
-
-    def extract(self, filename=None, to_json=False, indent=2, include_sections=True,
-                save_path=None):
-        """filename 为空＝提取全部；to_json/save_path 用于导出 JSON。"""
-        data = self.get(filename, include_sections=include_sections)
-        if not to_json and not save_path:
-            return data
-        text = json.dumps(data, ensure_ascii=False, indent=indent, default=str)
-        if save_path:
-            with open(save_path, "w", encoding="utf-8") as f:
-                f.write(text)
-            return save_path
-        return text
 
 
 # ---- 入库阶段（完整分页内容，无需从切块反推） ----

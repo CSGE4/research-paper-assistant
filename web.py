@@ -16,17 +16,13 @@ Streamlit采用重渲染机制，点击按钮后页面刷新，脚本会完整�
 # 所以页面上的东西不是"事件驱动"的，而是"每次重跑时按当前状态重新画一遍"，
 # 需要跨重跑保留的东西（服务对象、待确认任务）必须放进 st.session_state。
 
-# Streamlit Cloud 的 Secrets 不会自动变成环境变量，
-# 而这个项目里所有模块读的都是 os.getenv，所以第一件事是把 Secrets 灌进 os.environ。
-# 必须放在下面这些 import 之前：vctor 在 import 的那一刻就会 new 一个 Knolege()。
+# 这里原来有一段「把 Streamlit Secrets 灌进 os.environ」的代码，已经搬到
+# app/core/settings.py 的 sync_streamlit_secrets()，并由 settings.py 在实例化之前调用。
+# 搬走的好处：pages/app.py 单独打开时也能拿到 Secrets（以前只有本文件做了这一步，
+# 从侧边栏直接进问答页会缺 key）。
+# 顺序仍然关键：本文件必须先 import streamlit，再去 import 业务模块，
+# 因为 settings 里那句同步是靠「streamlit 已在 sys.modules 里」来判断要不要执行的。
 import streamlit as st
-import os
-try:
-    for k in st.secrets:
-        os.environ[k] = str(st.secrets[k])
-except Exception:
-    # 本地跑的时候没有 secrets.toml，这里会抛异常，忽略即可 —— 本地读的是 .env
-    pass
 from app.rag.knolege import *
 import json
 import re

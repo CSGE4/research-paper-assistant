@@ -2,16 +2,15 @@ from langchain_chroma import Chroma
 from langchain_community.embeddings import DashScopeEmbeddings
 from app.rag.knolege import Knolege
 from app import config
-import os
 import jieba
-from dotenv import load_dotenv
 from app.rag.bm25_score import hybrid_search
 from app.core.raglogging import log, timed, new_request_id
-load_dotenv()
+from app.core.settings import setting
 
 # 整个进程共用一份 Knolege。这么写有两个后果，都必须知道：
 #   1) import 本模块的那一刻就会把 Chroma、DashScope 客户端、bm25.pkl 全部打开，
-#      所以 web.py 里注入 secrets 的那段必须放在 import vctor 之前，晚一行就拿到空 key；
+#      而 secrets 的注入在更早一步（settings.py 里 sync_streamlit_secrets()），
+#      所以只要经由 settings 取配置就一定拿得到 key；
 #   2) Streamlit 的每个会话共用这一个对象，谁改了它的状态，别人也跟着变。
 global_knowledge=Knolege()
 class vctor_story_search(object):
@@ -24,7 +23,7 @@ class vctor_story_search(object):
         # 这里又建了一个 DashScopeEmbeddings 和一个 Chroma，和 Knolege 内部那套指向
         # 同一个持久化目录、同一个 collection。能用，但等于同一个库开了两个客户端，
         # 内存和连接都是双份——Streamlit 免费实例的 1G 内存一部分就耗在这。
-        self.embedding = DashScopeEmbeddings(model="text-embedding-v4",dashscope_api_key=os.getenv("DASHSCOPE_API_KEY"))
+        self.embedding = DashScopeEmbeddings(model="text-embedding-v4",dashscope_api_key=setting.model.a_li_yun_api_key)
         self.vector_story=Chroma(
             collection_name=config.collections_name,
             embedding_function=self.embedding,

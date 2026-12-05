@@ -7,15 +7,11 @@
 以后再传中文论文，中文查询反而永远搜不到中文文档。
 所以翻成哪种语言由 decide_queries 按实际语料构成决定。
 """
-import os
-
-from dotenv import load_dotenv
 from openai import OpenAI
 
 from app.rag.lang import corpus_langs, query_language
 from app.agent.promot import query_translate_prompt
-
-load_dotenv()
+from app.core.settings import setting
 
 MODEL_ID = "qwen3.8-flash"
 
@@ -54,8 +50,8 @@ def query_translate(query, language="英文"):
 
     prompt = query_translate_prompt.format(lang=language)
     client=OpenAI(
-        api_key=os.getenv("DASHSCOPE_API_KEY"),
-        base_url=os.getenv("qwen_url"),
+        api_key=setting.model.a_li_yun_api_key,
+        base_url=setting.model.qwen_url,
         timeout=15,
         max_retries=0,
     )

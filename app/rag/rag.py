@@ -1,8 +1,6 @@
 from langchain_core.output_parsers import StrOutputParser
 
 from app.rag.vctor import vctor_story_search
-from dotenv import load_dotenv
-load_dotenv()
 from langchain_core.prompts import ChatPromptTemplate
 
 # 这一层是「检索 → 拼上下文 → 让模型照着原文答」的最小闭环。

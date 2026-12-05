@@ -17,7 +17,7 @@ model_extractor.py —— 用大模型补规则解析的缺口。
     3) 不盲信：规则的"错值"（比如把 "1 Introduction" 当标题）也要能被模型纠正，
        但只有模型答案通过校验、且明显比规则结果更像该字段时才采纳。
 
-开关：
+开关（写在 .env 里，经 app/core/settings.py 读入，代码里用 setting.extract.*）：
     MODEL_EXTRACT_ENABLED=0     关闭模型补全（只用规则）
     MODEL_EXTRACT_MODELS=a,b    模型链，按顺序尝试，默认 qwen3.8-flash,deepseek-chat
 """
@@ -26,14 +26,12 @@ import json
 import os
 import re
 
-from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 
 from app.extract.paper_extractor import (
     _PAGE_TAG, _lines, _has_html_comment,
 )
-
-load_dotenv()
+from app.core.settings import setting
 
 # ---------------------------------------------------------------- 配置
 
@@ -48,11 +46,11 @@ MAX_CONTEXT_CHARS = 6000
 
 
 def _enabled():
-    return os.getenv("MODEL_EXTRACT_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
+    return setting.extract.enabled
 
 
 def _model_chain():
-    raw = os.getenv("MODEL_EXTRACT_MODELS", "").strip()
+    raw = setting.extract.models.strip()
     if raw:
         return tuple(m.strip() for m in raw.split(",") if m.strip())
     return DEFAULT_CHAIN
@@ -61,8 +59,8 @@ def _model_chain():
 def _provider_conf(name):
     """按模型名判断用哪个 provider。"""
     if name.startswith("deepseek"):
-        return os.getenv("deepseek_url"), os.getenv("deepseek_api_key")
-    return os.getenv("qwen_url"), os.getenv("DASHSCOPE_API_KEY")
+        return setting.model.deepseek_base_url, setting.model.deepseek_api_key
+    return setting.model.qwen_url, setting.model.a_li_yun_api_key
 
 
 def build_model(name=None, temperature=0, timeout=90):

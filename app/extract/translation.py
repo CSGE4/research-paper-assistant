@@ -40,10 +40,9 @@ import os
 import re
 from app.rag import glossary
 import time
-from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 from app import config
-load_dotenv()
+from app.core.settings import setting
 MODEL = "qwen3.8-flash"
 PROMPT_VERSION = "v1"          # 改 prompt 就加一，缓存自动失效
 CACHE_PATH = config.CACHE_PATH    # 缓存：翻译过的段落不必再花钱
@@ -79,8 +78,8 @@ class Translator(object):
     def __init__(self):
         self.llm = ChatOpenAI(
             model=MODEL,
-            base_url=os.getenv("qwen_url"),
-            api_key=os.getenv("DASHSCOPE_API_KEY"),
+            base_url=setting.model.qwen_url,
+            api_key=setting.model.a_li_yun_api_key,
             temperature=0.2,        # 翻译要的是稳，不是活，所以压低
             # 翻译是逐句照搬，开着思考只会多等几十秒、多付思考 token
             extra_body={"enable_thinking": False},

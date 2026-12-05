@@ -9,6 +9,11 @@
         setting.web.*     /docs 页面的标题和版本（fastapi_web.py）
         setting.paths.*   文件与目录位置（经 app/config.py 摊平后给全项目用）
         setting.rag.*     切块参数
+        setting.extract.* 模型补全抽取的开关（app/extract/model_extractor.py）
+
+    唯一例外：app/core/raglogging.py 仍然直接读 os.getenv("LOG_*")，不经过本文件。
+    这是故意的——日志模块要是也依赖 settings，那么 settings 自己加载失败时连一行
+    错误日志都打不出来，最难查的问题恰好会变成完全静默。
 
 ━━ 分层：为什么还有 app/config.py ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     本文件是「声明」——字段长什么样、默认值是什么、从哪个环境变量读。
@@ -32,9 +37,11 @@
     检查有没有写错：`python -c "from app.core.settings import setting; print(setting.paths)"`
 """
 
+import os
+import sys
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 项目根目录：app/core/settings.py 往上三层 = app/core -> app -> 项目
@@ -59,9 +66,12 @@ class envsetting(BaseSettings):
 class modelsetting(envsetting):
     """模型与密钥。
 
-    这 5 个都是必填（没有默认值），缺任何一个都会在 import 时就抛异常。
+    前 4 个是必填（没有默认值），缺任何一个都会在 import 时就抛异常。
     这是故意的：缺 key 的后果是调模型时才报一个看不懂的 401，
     不如启动就明确告诉你「少了一个配置」。
+
+    tavily_api_key 是唯一的例外，允许为空：联网搜索是可选功能，
+    没配就直接关掉。把它设成必填，等于让一个可选功能有能力拖住整个应用启动。
     """
 
     deepseek_api_key: str = Field(alias="deepseek_api_key")
@@ -70,7 +80,8 @@ class modelsetting(envsetting):
     # 这里的字段名换成了更清楚的名字，靠 alias 把两者对上。
     a_li_yun_api_key: str = Field(alias="DASHSCOPE_API_KEY")
     qwen_url: str = Field(alias="qwen_url")
-    tavily_api_key: str = Field(alias="tavily_api_key")
+    # tavily 允许为空：联网搜索是可选工具，没配就关掉，不影响本地检索与问答。
+    tavily_api_key: str = Field("", alias="tavily_api_key")
 
 
 class fastapisetting(envsetting):
@@ -125,6 +136,36 @@ class ragsetting(envsetting):
     chunk_overlap: int = Field(150, alias="chunk_overlap")
 
 
+class extractsetting(envsetting):
+    """模型补全抽取的开关（标题/作者/关键词这三个排版多变的字段）。
+
+    为什么做成开关：
+        enabled=False 就完全不调模型，只用规则解析——不花钱、也不会被模型拖慢。
+        比赛演示时如果网络不稳，把它关掉整条入库流程仍然能跑完，只是这三个字段
+        的准确率会下降。这是个明确的降级开关，不是调试残留。
+
+    为什么 models 收成字符串而不是列表：
+        .env 里只能写一行，写成 `qwen3.8-flash,deepseek-chat` 一眼就懂；
+        若声明成 list[str]，pydantic 会要求 .env 里写 JSON 数组，引号括号一个不能错。
+        拆分的逻辑留在 model_extractor._model_chain()，那里还要处理空串和多余空格。
+    """
+
+    enabled: bool = Field(True, alias="MODEL_EXTRACT_ENABLED")
+    models: str = Field("", alias="MODEL_EXTRACT_MODELS")
+
+    @field_validator("enabled", mode="before")
+    @classmethod
+    def _blank_means_default(cls, value):
+        """`.env` 里写成 `MODEL_EXTRACT_ENABLED=`（等号后面空着）时不报错，按「没配」处理。
+
+        不这么写的话，空串交给 pydantic 转 bool 会直接抛 ValidationError，
+        而「留空表示用默认值」是 .env 的常见习惯，不该因此启动失败。
+        """
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return True
+        return value
+
+
 class settings(envsetting):
     """对外的唯一入口，按用途分成四组。
 
@@ -142,7 +183,43 @@ class settings(envsetting):
     web: fastapisetting = Field(default_factory=fastapisetting)
     paths: pathsetting = Field(default_factory=pathsetting)
     rag: ragsetting = Field(default_factory=ragsetting)
+    extract: extractsetting = Field(default_factory=extractsetting)
 
+
+def sync_streamlit_secrets() -> int:
+    """把 Streamlit 的 Secrets 搬进 os.environ，返回搬进去的项数。
+
+    为什么需要这一句：
+        Streamlit Cloud 上的密钥只放在 Secrets 面板里，不会自动变成环境变量。
+        而本项目的配置走 pydantic-settings，它读的是 os.environ 和 .env 两处。
+        所以必须在 settings 实例化【之前】把 Secrets 搬过去，否则线上启动就会报
+        「缺少 deepseek_api_key」，看起来像配置丢了，其实是没搬到。
+
+    为什么用 sys.modules 取 streamlit，而不是直接 import：
+        uvicorn 跑 FastAPI 时根本用不到 Streamlit。直接 import 会把它连着
+        一整套依赖加载进来，白等一两秒。这里的判断是「当前进程里已经有人
+        import 过 streamlit 吗」——Streamlit 页面脚本第一行就是 import streamlit，
+        所以页面场景一定命中；FastAPI 场景一定跳过，开销为 0。
+
+    本地直接 streamlit run 时没有 secrets.toml，访问 st.secrets 会抛异常，
+    这里吞掉：本地读的是 .env，本来就不靠这一步。
+    """
+    st = sys.modules.get("streamlit")
+    if st is None:
+        return 0
+    try:
+        secrets = st.secrets
+        count = 0
+        for key in secrets:
+            os.environ[key] = str(secrets[key])
+            count += 1
+        return count
+    except Exception:
+        return 0
+
+
+# 必须在实例化之前调用：settings() 一执行，所有值就定死了，之后再改 os.environ 没用。
+sync_streamlit_secrets()
 
 # 模块级单例：整个进程只读一次 .env
 setting = settings()

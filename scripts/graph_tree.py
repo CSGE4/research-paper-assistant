@@ -1,9 +1,7 @@
 from langchain_openai import ChatOpenAI
-from dotenv import load_dotenv
-load_dotenv()
-import os
 from app.rag.vctor import vctor_story_search
 from app.extract.paper_extractor import PaperExtractor
+from app.core.settings import setting
 class tree:
     def __init__(self):
         self.vector=vctor_story_search()
@@ -14,8 +12,8 @@ class tree:
 
         self.model=ChatOpenAI(
             model="qwen3.8-flash",
-            base_url=os.getenv("qwen_url"),
-            api_key=os.getenv("DASHSCOPE_API_KEY"),
+            base_url=setting.model.qwen_url,
+            api_key=setting.model.a_li_yun_api_key,
             # 只让模型吐一段 JSON，不需要它推理
             extra_body={"enable_thinking": False},
         )
@@ -73,7 +71,7 @@ if __name__=="__main__":
     # 3) 指定文件
     # one=t.extract_designate("四级.pdf")
     # print(json.dumps(one, ensure_ascii=False, indent=2, default=str))
-    # 4) 只取某一类
-    # print(t.extractor.get_table("四级.pdf"))
-    # print(t.extractor.get_heading("四级.pdf"))
-    # print(t.extractor.get_formula("四级.pdf"))
+    # 4) 只取某一类字段：get_table / get_heading / get_formula 已删掉（没人调用），
+    #    要单类字段就从整份结果里取键，省一次解析：
+    # print(t.extract_designate("四级.pdf")["tables"])
+    # print(t.extract_designate("四级.pdf")["headings"])

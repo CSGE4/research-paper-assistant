@@ -3,16 +3,14 @@
 若果想让智能体进行联网，只需要将工具too_2的函数放入智能体工具列表，斌且修改提示词即可。
 """
 from langchain.agents import create_agent
-from dotenv import load_dotenv
 from langchain.messages import HumanMessage
 from langgraph.checkpoint.sqlite import SqliteSaver
 from app import config
+from app.core.settings import setting
 import sqlite3
 from app.agent.tool_1 import translate_paper
 from app.agent.tool_2 import *
-load_dotenv()
 from langchain_openai import ChatOpenAI
-import os
 from app.agent.tool_3 import local_search
 from app.rag.search_budget import MAX_RETRIEVAL
 from app.agent.tool_4 import list_documents
@@ -24,8 +22,8 @@ checkpoint.setup()#checkpoint 对象的初始化准备方法
 
 model=ChatOpenAI(
     model="qwen3.8-flash",
-    base_url=os.getenv("qwen_url"),
-    api_key=os.getenv("DASHSCOPE_API_KEY"),
+    base_url=setting.model.qwen_url,
+    api_key=setting.model.a_li_yun_api_key,
     # 实测同一个问题、同样的输入，有时 18 秒、有时 80 秒。
     # 差别不在计算量，在某个请求卡住干等——单次调用只要 2.8 秒，能等出 80 秒只能是没响应。
     # 45 秒足够覆盖正常最慢的一次（实测最长 11.1 秒）。

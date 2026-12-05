@@ -1,0 +1,57 @@
+# =============================================================================
+# 构建上下文过滤
+#
+# 这不是可选项。Dockerfile 里是 `COPY . .`，没有这个文件的话，
+# 下面这些全都会被打进镜像——其中 .env 里有三个真实的 API 密钥。
+# =============================================================================
+
+# ---- 密钥：绝不能进镜像 ----
+# 镜像会被推送、拉取、缓存，密钥一旦成为某一层的内容就删不干净了。
+.env
+*.env
+*.env.bak*
+.streamlit/secrets.toml
+
+# ---- 版本历史 ----
+# .git 有 23 MB，构建时传进 daemon 也慢，运行时又完全用不到。
+.git
+.gitignore
+
+# ---- 运行时用不到的开发物料 ----
+# 测评题集 是打分脚本和实验数据，只在本机跑评测时用。
+测评题集/
+tests/
+README.md
+调优问答.md
+sd.ipynb
+技术文档.pdf
+
+# ---- 运行时会自动重建的产物 ----
+# sqlite.db 是 LangGraph 的会话记忆库，容器里第一次跑会自己建；
+# 打进镜像等于把开发机的对话历史一起发布出去。
+sqlite.db
+sqlite.db-wal
+sqlite.db-shm
+translate.json
+translate_cache.json
+
+# ---- 本机编译出来的字节码 ----
+# 里面写死了本机的绝对路径，在容器里用不上，还可能让 python 走错缓存。
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# ---- 编辑器 / 系统垃圾 ----
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# ---- 构建相关自身文件 ----
+Dockerfile
+.dockerignore
+
+# 注意：不要把下面这些加进来，它们是要进镜像的「开箱即用」数据：
+#   chroma/  bm25.pkl  embedding.json  chroma_structured.json  md5.txt
+# 理由写在 Dockerfile 的「应用代码与数据」那一节。

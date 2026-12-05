@@ -1,12 +1,9 @@
 """Tavily 联网搜索（可选工具）。缺 key 时不要影响主流程。"""
-import os
-from dotenv import load_dotenv
 # web_search 从 agent.py 搬过来之后，这两样必须跟着搬：
 # ToolRuntime 在函数定义那一刻就要解析，over_budget 在真正联网前要调用。
 from langgraph.prebuilt import ToolRuntime
 from app.rag.search_budget import over_budget
-
-load_dotenv()
+from app.core.settings import setting
 
 # 单独成文件是为了让"联网"这件事彻底可选：
 # agent.py 只 import search_tools，没有 key 就拿到 None，整套本地功能照常跑。
@@ -26,15 +23,19 @@ def search_tools():
     if _loaded:
         return _cache
     _loaded = True
-    # 变量名必须全大写：langchain-tavily 只认这个名字，Linux 上也不区分大小写地说不通。
-    # Windows 上小写也能跑（环境变量本身不区分大小写），所以在本地发现不了这个坑。
-    if not os.getenv("TAVILY_API_KEY"):
+    # 这里判断的是 settings 里的值，不再直接查环境变量。
+    # 原来的写法查的是大写的 TAVILY_API_KEY，而 .env 里的键是小写的 tavily_api_key：
+    # Windows 环境变量不区分大小写，所以本机一直「通」；线上 Linux 永远读不到。
+    if not setting.model.tavily_api_key:
         print("[tool_2] 未配置 TAVILY_API_KEY，联网搜索已关闭（本地检索不受影响）")
         return None
     # 延迟 import：不联网的时候连这个包都不用加载
     from langchain_tavily import TavilySearch
     # max_results=5 是权衡结果：再多会把上下文挤掉本地文献的位置
-    _cache = TavilySearch(max_results=5, topic="general")
+    # api_key 必须显式传：不传的话 TavilySearch 会自己去 os.environ 里找，
+    # 而我们已经不再 load_dotenv，那份 key 不在环境变量里。
+    _cache = TavilySearch(max_results=5, topic="general",
+                          tavily_api_key=setting.model.tavily_api_key)
     return _cache
 
 
@@ -43,9 +44,9 @@ def search_tools():
 #
 # 开关必须在工具内部再核一遍。web_search 一直挂在工具列表里（见下面的 main_agent），
 # switch 关掉只是换了提示词——模型看到的 schema 没变，遇到库里没有的问题照样会调。
-# 本地 .env 里有 tavily_api_key，Windows 查环境变量不区分大小写，所以这台机器上是通的；
-# 线上反而因为缺大写的 TAVILY_API_KEY 而调不动。结果是这个缺陷只在本机出现，
-# 而本机正是录演示视频的地方：界面写着「仅本地文献库」，回答却来自互联网。
+# 以前这里靠 os.getenv("TAVILY_API_KEY") 判断有没有配 key，而 .env 里的键是小写的
+# tavily_api_key：Windows 不区分大小写，所以本机一直「通」，线上（Linux）却永远读不到，
+# 同一份代码在两个环境行为不同。现在统一走 settings 的 alias，两边一致。
 def web_search(query: str, runtime: ToolRuntime):
     """联网检索公开资料。只有本地文献库确实查不到相关内容时才使用。
         Args:
