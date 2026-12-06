@@ -1,6 +1,7 @@
-"""本智能体严格按照比赛要求进行本地检索，如果检索结果不符合问题，智能体将返回
-‘本地资料库无相关内容’
-若果想让智能体进行联网，只需要将工具too_2的函数放入智能体工具列表，斌且修改提示词即可。
+"""Agent 装配层：对外 main_agent 先识别意图，再决定闲聊直答或文献检索。
+
+retrieval_agent 是原来的文献问答 Agent，严格按照本地资料作答；需要联网时仍由
+use_web 上下文开启。RoutedAgent 只在问题被判定为 retrieval 时才调用它。
 """
 from langchain.agents import create_agent
 from langchain.messages import HumanMessage
@@ -15,10 +16,21 @@ from app.agent.tool_3 import local_search
 from app.rag.search_budget import MAX_RETRIEVAL
 from app.agent.tool_4 import list_documents
 from app.agent.promot import main_prompt, web_prompt
+from app.agent.intent_agent import IntentClassifier
+from app.agent.router_agent import RoutedAgent
 
 connection=sqlite3.connect(config.sqlite_path,check_same_thread=False)
 checkpoint=SqliteSaver(connection)#自动存储数据和会话
 checkpoint.setup()#checkpoint 对象的初始化准备方法
+
+intent_model=ChatOpenAI(
+        model="qwen3.8-flash",
+        base_url=setting.model.qwen_url,
+        api_key=setting.model.a_li_yun_api_key,
+        timeout=45,
+        max_retries=0,
+        extra_body={"enable_thinking": False},
+    )
 
 model=ChatOpenAI(
     model="qwen3.8-flash",
@@ -86,12 +98,24 @@ limit_web = ToolCallLimitMiddleware(
     exit_behavior="end",
 )
 
-main_agent=create_agent(
+# 原来的 main_agent 改名为 retrieval_agent，职责保持完全不变：
+# 只负责文献检索、翻译、联网和基于资料生成答案。
+retrieval_agent=create_agent(
     model,
     tools=[local_search,translate_paper,web_search,list_documents],
     middleware=[pick_prompt, limit_local, limit_web],
     checkpointer=checkpoint,
 )
+
+# 对外仍叫 main_agent，因此 qa.py、Streamlit 和 FastAPI 不需要改调用代码。
+# 每次提问先分类：chat 由无工具的 intent_model 直接回答；retrieval 才进入上面的 Agent。
+# 意图识别和闲聊共用 intent_model，分类器不会另外创建一份模型连接。
+main_agent=RoutedAgent(
+    retrieval_agent=retrieval_agent,
+    chat_model=intent_model,
+    intent_classifier=IntentClassifier(model=intent_model),
+)
+
 if __name__=="__main__":
     messages=HumanMessage("Transformer 是哪一年提出的？")
 

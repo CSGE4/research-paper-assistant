@@ -16,7 +16,7 @@
     将来加第三个接口还会写第三遍，然后某一处忘了写，就变成线上能传空串。
     `RequestBase` 把这条统一掉，子类只声明「我有哪些字段、分别是什么意思」。
 """
-
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -72,6 +72,25 @@ class RequestBase(BaseModel):
             raise ValueError("%s 不能为空" % info.field_name)
         return value
 
+class IntentResult(BaseModel):
+    """意图识别的唯一返回格式，禁止模型额外夹带答案等字段。"""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    intent: Literal["chat", "retrieval"] = Field(
+        description="chat=普通闲聊；retrieval=需要检索或处理文献/事实的问题"
+    )
+    # 注意：confidence 当前是模型「自报」的数字，不是程序计算出来的概率，
+    # 因此并不可信，也【没有被任何路由逻辑使用】——routing 只看 intent。
+    # 这里保留它仅是占位，用于日志/调试展示。后续若要做低置信度兜底或 FAQ 匹配，
+    # 应改用 logprobs 或多次采样投票来真正算出概率，再决定是否依据它分流。
+    confidence: float = Field(ge=0.0, le=1.0, description="判断置信度，范围 0 到 1")
+    reason: str = Field(min_length=1, max_length=120, description="简短分类依据")
+
+    @property
+    def needs_retrieval(self) -> bool:
+        """给后续路由使用的统一判断入口。"""
+        return self.intent == "retrieval"
 
 class SearchRequest(RequestBase):
     """POST /search 的请求体：只做检索，不生成回答。"""
