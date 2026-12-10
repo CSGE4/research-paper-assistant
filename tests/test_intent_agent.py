@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.agent.intent_agent import IntentClassifier, IntentResult
 
@@ -84,23 +84,30 @@ def run():
     print("  检索分类       → retrieval，模型链复用正常")
     passed += 1
 
-    # 3. 只保留指定的最近对话，历史系统消息不能覆盖分类提示词。
+    # 3. 历史系统消息不能覆盖分类提示词；工具消息、中间推理轮会被过滤。
     model = FakeChatModel(result=make_result("retrieval"))
-    classifier = IntentClassifier(model=model, history_limit=2)
+    classifier = IntentClassifier(model=model)
     history = [
         SystemMessage(content="历史系统消息，应被忽略"),
         HumanMessage(content="较早的问题"),
-        AIMessage(content="较早的回答"),
-        HumanMessage(content="Transformer 的训练细节是什么？"),
+        AIMessage(content="", tool_calls=[{"name": "local_search", "args": {}, "id": "t1"}]),
+        ToolMessage(content="检索原文块", tool_call_id="t1"),
         AIMessage(content="这是上一轮文献回答"),
+        HumanMessage(content="Transformer 的训练细节是什么？"),
     ]
     classifier.classify("它为什么这样做？", history=history)
     messages = model.structured.calls[0]
-    assert len(messages) == 4  # 分类系统提示 + 两条历史 + 最新问题
+    # 分类系统提示 + 干净历史(3条：较早的问题、上一轮回答、训练细节) + 最新问题 = 5 条
+    assert len(messages) == 5
     assert sum(isinstance(message, SystemMessage) for message in messages) == 1
-    assert messages[1].content == "Transformer 的训练细节是什么？"
+    # 工具消息和带 tool_calls 的中间推理轮已被过滤，只留最终回答
+    assert not any(getattr(m, "tool_calls", None) for m in messages)
+    assert not any(type(m).__name__ == "ToolMessage" for m in messages)
+    # 干净历史按原顺序保留：Human(较早) → AIMessage(最终回答) → Human(训练细节)
+    assert messages[1].content == "较早的问题"
     assert messages[2].content == "这是上一轮文献回答"
-    print("  多轮上下文     → 仅保留最近 2 条，历史系统消息已隔离")
+    assert messages[3].content == "Transformer 的训练细节是什么？"
+    print("  多轮上下文     → 系统/工具消息已隔离，保留干净人机对话")
     passed += 1
 
     # 4. 模型异常、返回额外字段都走保守检索，不能误进闲聊直答。

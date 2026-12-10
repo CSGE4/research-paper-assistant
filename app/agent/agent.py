@@ -113,6 +113,7 @@ retrieval_agent=create_agent(
 main_agent=RoutedAgent(
     retrieval_agent=retrieval_agent,
     chat_model=intent_model,
+    #规范输出结构
     intent_classifier=IntentClassifier(model=intent_model),
 )
 

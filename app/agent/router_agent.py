@@ -1,3 +1,12 @@
+"""
+把模型链路串在一起，初始化意图识别模型，检索智能体，闲聊模型
+    _latest_question：取出这一轮的问题
+    _history：读取会话记忆，没有id就没有记忆
+    _chat_messages：返回系统提示词，过滤后的记忆和问题
+    _save_chat：追加记忆。因为闲聊和意图识别不由checkpoint管理，需要自己追加记忆
+    invoke：阻塞式调用函数
+    stream:流式调用函数
+"""
 """意图路由层：闲聊直接回答，需要检索的问题交给原检索 Agent。
 
 调用方式与原来的 main_agent 保持一致：
@@ -18,6 +27,8 @@ from langchain_core.messages import (
 )
 
 from app.agent.intent_agent import IntentClassifier
+from app.agent.memory import get_clean_history
+from app.core.settings import setting
 
 
 CHAT_SYSTEM_PROMPT = """你是科研文献助手里的闲聊对话模块。
@@ -54,18 +65,34 @@ class RoutedAgent:
         return question
 
     def _history(self, inputs, config) -> list[BaseMessage]:
-        """读取本轮之前的会话记忆，意图识别和闲聊回答共用这段历史。"""
+        """读取本轮之前的会话记忆，清洗 + 截断后，意图识别和闲聊回答共用。
+
+        统一记忆策略：从检查点读原始消息，交给 memory.get_clean_history()
+        做两件事——过滤工具消息/中间推理轮、按 token 上限截断。这样闲聊和
+        意图识别两个模型拿到的是同一份「干净历史」，裁剪规则只有 memory 一处。
+
+        注意：这里的「干净历史」只供闲聊和意图识别使用；检索 Agent 不经过
+        本方法，它由 LangGraph 的 checkpointer 自己管理完整消息（含 ToolMessage），
+        因为检索需要工具消息来维持「调了哪个工具、结果是什么」的状态。
+        """
         messages = list(inputs.get("messages") or [])
         previous_input = messages[:-1]
         configurable = (config or {}).get("configurable", {})
         if not configurable.get("thread_id"):
             # 没有 thread_id 就没有持久记忆，只能使用本次输入里显式携带的历史。
-            return previous_input
+            raw_history = previous_input
+        else:
+            state = self._retrieval_agent.get_state(config)
+            raw_history = list(state.values.get("messages") or [])
+            if not raw_history:
+                # 第一次使用某个 thread_id 时检查点为空，退回输入中显式提供的历史。
+                raw_history = previous_input
 
-        state = self._retrieval_agent.get_state(config)
-        history = list(state.values.get("messages") or [])
-        # 第一次使用某个 thread_id 时检查点为空，退回输入中显式提供的历史。
-        return history or previous_input
+        # 统一清洗 + 截断：过滤工具消息，按 settings 里的 token 上限保留最近历史。
+        return get_clean_history(
+            raw_history,
+            max_tokens=setting.memory.max_tokens,
+        )
 
     def _chat_messages(self, history, question_message):
         """闲聊模型只看到闲聊提示和对话，不会看到检索工具或文献提示词。"""

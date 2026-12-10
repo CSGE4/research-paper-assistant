@@ -1,3 +1,11 @@
+""""
+classify_intent:对外主入口，对外只需要调用这个函数就行
+IntentClassifier:初始化意图识别模型，参数：历时信息
+    _get_structured_model：使模型结构化输出，返回结构化输出的模型
+    _build_messages：过滤记忆，明确分类问题
+    classify：传入用户问题和历史信息，返回结构化输出
+"""
+
 """意图识别智能体：只判断「普通闲聊」还是「需要检索」。
 
 执行边界：
@@ -20,7 +28,10 @@ from typing import Sequence
 from langchain_core.language_models import BaseChatModel
 # 返回结构集中放在接口契约文件中，后续 API 和编排层可以复用同一份定义。
 from ..api.schemas import IntentResult
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+# 统一记忆层：历史清洗（过滤工具消息）与 token 截断都由 memory.py 统一做，
+# 意图识别不再自己裁剪历史，保证和闲聊、检索三个模型读到同一份干净记忆。
+from .memory import filter_dialogue
 
 # 使用模块日志记录分类失败；真正的回退结果仍由 classify() 返回。
 logger = logging.getLogger(__name__)
@@ -62,20 +73,18 @@ class IntentClassifier:
     真实模型和结构化输出链都延迟到第一次 classify() 时创建。
     """
 
-    def __init__(self, model: BaseChatModel | None = None, history_limit: int = 6):
+    def __init__(self, model: BaseChatModel | None = None):
         """初始化分类器，但这里不会创建真实模型或发起网络请求。
 
         model：允许外部注入模型；测试时传假模型，正式使用时保持 None。
-        history_limit：最多带多少条历史对话；0 表示完全不携带历史。
-        """
-        if history_limit < 0:
-            raise ValueError("history_limit 不能小于 0")
 
+        注意：历史裁剪不再由分类器负责。调用方应传入已经用 memory.py 整理好的
+        干净历史，分类器只负责「按规则分类」，不决定历史该保留多少、哪些要过滤。
+        """
         # _model：外部注入的模型；为 None 时，正式分类会复用 agent.py 的模型。
         self._model = model
         # _structured_model：带结构化输出约束的模型链，首次使用时才创建并缓存。
         self._structured_model = None
-        self._history_limit = history_limit
 
     def _get_structured_model(self):
         """返回可复用的结构化分类链，保证同一个分类器只包装一次模型。"""
@@ -100,24 +109,21 @@ class IntentClassifier:
         question: str,
         history: Sequence[BaseMessage] | None,
     ) -> list[BaseMessage]:
-        """组装模型输入：分类规则 + 少量历史对话 + 最新待分类问题。"""
+        """组装模型输入：分类规则 + 干净历史对话 + 最新待分类问题。
+
+        历史裁剪不在这里做：调用方（router_agent）已经用 memory.py 统一清洗并按
+        token 截断过。这里只再做两件属于「分类器自己」的事：
+            1. 过滤掉历史里残留的 SystemMessage，避免旧提示覆盖本次分类规则；
+            2. 把最新问题单独放到最后，明确要分类的是这一句而非历史问题。
+        """
         # 第一条永远是本模块自己的系统提示，确定模型这一轮只能做意图分类。
         messages: list[BaseMessage] = [SystemMessage(content=INTENT_SYSTEM_PROMPT)]
 
-        # 只允许普通用户消息和助手消息进入上下文。
-        # 历史 SystemMessage 被忽略，避免旧提示覆盖本次的分类规则。
-        dialogue = [
-            message
-            for message in (history or [])
-            if isinstance(message, (HumanMessage, AIMessage))
-        ]
-
-        # 只保留最近 N 条，控制 token 成本；history_limit=0 时明确清空历史。
-        # 注意：这里切片不能写成 dialogue[-0:]，因为那会错误地保留全部历史。
-        if self._history_limit:
-            dialogue = dialogue[-self._history_limit:]
-        else:
-            dialogue = []
+        # 历史里的工具消息、中间推理轮由 memory.py 在上游过滤；
+        # 这里只做一层兜底：再滤一次 SystemMessage，保证分类规则不被旧提示污染。
+        # filter_dialogue 同时会把 ToolMessage 和带 tool_calls 的 AIMessage 剔掉，
+        # 防止万一调用方直接传原始检查点进来时仍能拿到干净历史。
+        dialogue = filter_dialogue(list(history or []))
         messages.extend(dialogue)
 
         # 最新问题最后单独加入，模型需要分类的是这一句，而不是历史问题。

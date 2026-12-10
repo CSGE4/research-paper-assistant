@@ -136,6 +136,19 @@ class ragsetting(envsetting):
     chunk_overlap: int = Field(150, alias="chunk_overlap")
 
 
+class memorysetting(envsetting):
+    """会话记忆的统一裁剪阈值。
+
+    意图识别、闲聊、检索三个模型都从同一份「干净历史」里取上下文，这份历史
+    由 app/agent/memory.py 统一清洗（过滤工具消息、中间推理轮）并按 token 截断。
+    这里的 max_tokens 就是唯一的截断上限，改一处即可全局生效，不再散落各模型。
+
+    单位是「估算 token」，按 4 字符 ≈ 1 token 近似（见 memory.estimate_tokens）。
+    """
+
+    max_tokens: int = Field(4000, alias="MEMORY_MAX_TOKENS")
+
+
 class extractsetting(envsetting):
     """模型补全抽取的开关（标题/作者/关键词这三个排版多变的字段）。
 
@@ -184,6 +197,7 @@ class settings(envsetting):
     paths: pathsetting = Field(default_factory=pathsetting)
     rag: ragsetting = Field(default_factory=ragsetting)
     extract: extractsetting = Field(default_factory=extractsetting)
+    memory: memorysetting = Field(default_factory=memorysetting)
 
 
 def sync_streamlit_secrets() -> int:
