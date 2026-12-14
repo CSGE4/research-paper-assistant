@@ -18,6 +18,58 @@ from langchain_community.embeddings import DashScopeEmbeddings
 # 各写一份迟早会不一致。lang.py 只依赖 re，不会有循环导入。
 from app.rag.lang import chunk_language
 from app.core.settings import setting
+from app.core.raglogging import log
+
+PERMISSION_CHOICES = {"public", "member", "internal"}
+DEFAULT_RETENTION_DAYS = 7
+PERMANENT = "永久"
+
+
+def normalize_permission(permission):
+    """权限只保留后续鉴权约定的三个取值。"""
+    if permission not in PERMISSION_CHOICES:
+        raise ValueError("permission 必须是 public、member 或 internal")
+    return permission
+
+
+def normalize_expiry(time=None, base_date=None):
+    """过期日期统一存 ISO 格式；None 表示从基准日起保留 7 天。"""
+    if time is None:
+        base_date = base_date or datetime.date.today()
+        time = base_date + datetime.timedelta(days=DEFAULT_RETENTION_DAYS)
+    if time == PERMANENT:
+        return PERMANENT
+    """示例：2026-12-10 14:30:00 → 变成 2026-12-10"""
+    if isinstance(time, datetime.datetime):
+        time = time.date()
+    """示例： (2026-12-10,2026-12-10T17:30:00)->2026-12-10"""
+    if isinstance(time, datetime.date):
+        return time.isoformat()
+    """校验格式是否ISO合法"""
+    return datetime.date.fromisoformat(str(time)).isoformat()
+
+
+def metadata_with_defaults(metadata):
+    """旧块按 create_time 后 7 天计算；入库时间不可确认时逻辑过期。"""
+    result = dict(metadata or {})
+    expiry = result.get("time")
+    base_date = None
+    if not expiry:
+        try:
+            base_date = datetime.datetime.fromisoformat(str(result["create_time"])).date()
+        except (KeyError, TypeError, ValueError):
+            # 不用“今天 + 7 天”兜底，避免每次读取都滚动续期。
+            expiry = "1970-01-01"
+            log.warning("metadata.legacy_expiry_unknown", source=result.get("source"))
+    result["time"] = normalize_expiry(expiry, base_date)
+    result["permission"] = normalize_permission(result.get("permission") or "public")
+    return result
+
+
+def is_expired(metadata):
+    """过期日期当天仍可用，次日才逻辑废除；永久文档不过期。"""
+    expiry = metadata_with_defaults(metadata)["time"]
+    return expiry != PERMANENT and datetime.date.today() > datetime.date.fromisoformat(expiry)
 
 # 本文件是「入库链」的全部实现：一份 PDF 进来，最后写成六个地方。
 #
@@ -123,7 +175,7 @@ class Knolege:
             Knolege.bm25_corpus = []
             Knolege.bm25_chunk_source = []
         Knolege._bm25_ready = True
-    def build_bm25(self,new_texts,filename,page_nums):
+    def build_bm25(self,new_texts,filename,page_nums,time=None,permission="public"):
         """把新入库的块追加进 BM25，然后整份重建索引。
 
         写的是类属性（Knolege.xxx），所以检索用的那个实例立刻就能看到新块。
@@ -134,8 +186,15 @@ class Knolege:
         page_nums 和 new_texts 必须等长且一一对应，否则页码会错位。
         """
         new_tokens = [jieba.lcut(i) for i in new_texts]
+        expiry = normalize_expiry(time)
+        permission = normalize_permission(permission)
         new_meta = [
-            {"source": filename, "page_number": page_nums[idx]}
+            {
+                "source": filename,
+                "page_number": page_nums[idx],
+                "time": expiry,
+                "permission": permission,
+            }
             for idx in range(len(new_texts))
         ]
         Knolege.bm25_chunk_source.extend(new_meta)
@@ -361,8 +420,10 @@ class Knolege:
                                    for i, m in zip(data["ids"], data["metadatas"])}
         return Knolege._lang_cache
 
-    def _save_to_all_db(self,filename:str,data,page_embedding,str_hashlib):
+    def _save_to_all_db(self,filename:str,data,page_embedding,str_hashlib,time=None,permission="public"):
         """公共入库：Chroma、摘要、md5、embeddings_dict、bm25统一写入"""
+        expiry = normalize_expiry(time)
+        permission = normalize_permission(permission)
         metadata_list = []
         all_chunks = []
         ids = []
@@ -377,6 +438,8 @@ class Knolege:
                 metadata_list.append({
                     "source": filename,
                     "create_time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "time": expiry,
+                    "permission": permission,
                     "page_number": data_no,
                     "language":chunk_language(chunk)
                 })
@@ -397,7 +460,7 @@ class Knolege:
         # 此时 data 是完整的按页解析结果，页序正确、内容完整，比事后从切块反推更准
         self._save_structured_info(filename, data)
         # 将分词加入bm25模型中
-        self.build_bm25(all_chunks,filename,page_nums)
+        self.build_bm25(all_chunks,filename,page_nums,time=expiry,permission=permission)
         # 所有"这篇已经入库了"的登记放到最后，中途任何一步失败，库里都不会留下半条记录。
         # 否则会出现 md5.txt 拦不住重传、embedding.json 却认得"自己"的幽灵记录，
         # 重传时被误判成"和另一篇文档相似"，然后去读一个没写成的摘要文件。
@@ -408,7 +471,7 @@ class Knolege:
         # 直接改类属性：别的实例（检索用的那个单例）下一问就会跟着重算。
         Knolege._lang_cache = None
         return True, None, filename  # (入库是否成功，旧的文件名，新的文件名)
-    def upload_str_pdf(self,base64_str:str,filename:str):
+    def upload_str_pdf(self,base64_str:str,filename:str,time=None,permission="public"):
         """上传入口：从 base64 到"决定这篇该怎么处理"，中间不做任何入库写入。
 
         返回值有三种形态，页面（web.py）按类型分支，这是本函数最容易被误读的地方：
@@ -441,7 +504,9 @@ class Knolege:
             "filename":filename,
             "md5":str_hashlib,
             "data":data,
-            "file_embedding":page_embedding
+            "file_embedding":page_embedding,
+            "time":time,
+            "permission":permission,
         }
         #检查是否存在相似文档
         is_skip,max_sim,old_file_name=self.check_pdf_similarity_and_save(
@@ -484,10 +549,11 @@ class Knolege:
             result=agent.invoke({"messages":[{"role":"user","content":content}]})
             return result,old_file_name,filename
         #如果不存在相似文档就进行切块，向量入库
-        result,old_file_name,new_file_name=self._save_to_all_db(filename,data,page_embedding,str_hashlib)
+        result,old_file_name,new_file_name=self._save_to_all_db(
+            filename,data,page_embedding,str_hashlib,time=time,permission=permission)
         return result,old_file_name,new_file_name#(入库是否成功，旧的文件名，新的文件名)
 
-    def real_save_pdf(self,filename:str,base64_str:str=None):#(在高相似度的情况下任然决定文档入库)
+    def real_save_pdf(self,filename:str,base64_str:str=None,time=None,permission="public"):#(在高相似度的情况下任然决定文档入库)
         """用户已经决定"覆盖"或"都留"之后，才真正写库。
 
         优先用 temp_pdf 里那份解析结果，省一次解析和一次 embedding。
@@ -503,6 +569,8 @@ class Knolege:
             filename=cache["filename"]
             md5_str=cache["md5"]
             file_embedding=cache["file_embedding"]
+            time=cache.get("time",time)
+            permission=cache.get("permission",permission)
         else:
             # 快路径失效，退回慢路径：重新解析 + 重新嵌入，多花 30~90 秒，但不会丢
             if not base64_str:
@@ -513,7 +581,8 @@ class Knolege:
             for i in data:
                 page_texts.append(i["text"])
             file_embedding=self.embeddings.embed_documents(page_texts)
-        return self._save_to_all_db(filename,data,file_embedding,md5_str)
+        return self._save_to_all_db(
+            filename,data,file_embedding,md5_str,time=time,permission=permission)
 
     def delete_file(self,filename:str):
         """删除embedding文件，summary文件，向量数据库，bm25模型,md5文件中的所属内容"""

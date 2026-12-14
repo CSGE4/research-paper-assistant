@@ -1,6 +1,6 @@
 from langchain_chroma import Chroma
 from langchain_community.embeddings import DashScopeEmbeddings
-from app.rag.knolege import Knolege
+from app.rag.knolege import Knolege, is_expired, metadata_with_defaults
 from app import config
 import jieba
 from app.rag.bm25_score import hybrid_search
@@ -32,14 +32,44 @@ class vctor_story_search(object):
     def get_all(self):
         """把整库拿出来（ids / documents / metadatas），调试和统计块数时用。"""
         return self.vector_story.get()
-    def get_structured_all(self):
-        """入库时提取的结构化结果（标题/作者/摘要/标题层级/表/图/公式/参考文献/附录）。
+    def _source_metadata(self):
+        """每篇取一份 Chroma metadata，也给旧 BM25 块提供 create_time 兜底。"""
+        data = self.vector_story.get(include=["metadatas"])
+        result = {}
+        for metadata in data.get("metadatas") or []:
+            metadata = metadata or {}
+            source = metadata.get("source")
+            if source and source not in result:
+                result[source] = metadata
+        return result
 
-        数据只在 chroma_structured.json 里，不经过向量库，
-        所以这里延迟 import paper_extractor：用不上就不用把 1600 行加载进内存。
-        """
+    def get_structured_all(self):
+        """返回未过期的结构化结果，并附上统一计算后的期限与权限。"""
         from app.extract.paper_extractor import load_structured
-        return load_structured()
+        docs = load_structured()
+        source_metadata = self._source_metadata()
+        result = {}
+        for name, info in docs.items():
+            """
+            metadata:
+                "source": filename,
+                "text": marked_text,
+                "page_start": min(numbered),
+                "page_end": max(numbered),
+                "page_count": len(set(numbered)),
+                "pages": {p: "\n".join(t) for p, t in sorted(pages.items())},
+                "chunks": [],
+                "metadatas": metas,
+            
+            """
+            metadata = metadata_with_defaults(source_metadata.get(name))
+            if is_expired(metadata):
+                continue
+            item = dict(info)
+            item["time"] = metadata["time"]
+            item["permission"] = metadata["permission"]
+            result[name] = item
+        return result
     def get_structured_designate(self,filename):
         """取某一篇的结构化结果，没有就返回 None。"""
         return self.get_structured_all().get(filename)
@@ -57,6 +87,9 @@ class vctor_story_search(object):
         vector_res=self.vector_story.similarity_search_with_score(query,k=k)
         res = []
         for doc, d in vector_res:  # 打分
+            doc.metadata = metadata_with_defaults(doc.metadata)
+            if is_expired(doc.metadata):
+                continue
             # similarity_search_with_score 给的是 L2 距离的平方，不是相似度。
             # 归一化向量的情况下 cos = 1 - d²/2，这一步把距离换回 0~1 的相似度，
             # 才能和 BM25 做加权（两者必须同量纲）。
@@ -82,12 +115,18 @@ class vctor_story_search(object):
             score_with_index.append((-score, idx))  # 负号，方便从小到大=分数从大到小
         score_with_index.sort()
         result = []
+        source_metadata = self._source_metadata()
         for item in score_with_index[:k]:
             idx = item[1]
             score_val = scores[idx]
             # bm25_corpus 里存的是分词后的列表，拼回字符串才能当文本用
             chunk_text = "".join(self.kno.bm25_corpus[idx])
             meta_info = self.kno.bm25_chunk_source[idx]
+            # 旧 BM25 块没有 create_time，用同篇 Chroma metadata 计算原来的 7 天期限。
+            legacy_metadata = source_metadata.get(meta_info.get("source"), {})
+            meta_info = metadata_with_defaults({**legacy_metadata, **meta_info})
+            if is_expired(meta_info):
+                continue
             result.append({
                 "text": chunk_text,
                 "bm25_score": float(score_val),

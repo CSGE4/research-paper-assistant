@@ -21,6 +21,7 @@
 跑法（项目根目录下）：
     python tests\\test_bm25_shared.py
 """
+import datetime
 import os
 import sys
 import tempfile
@@ -37,7 +38,57 @@ _TMPDIR = tempfile.mkdtemp(prefix="bm25_shared_test_")
 config.bm25_cache = os.path.join(_TMPDIR, "bm25_test.pkl")
 
 import jieba
-from app.rag.knolege import Knolege
+from app.rag.knolege import (
+    Knolege,
+    is_expired,
+    metadata_with_defaults,
+    normalize_expiry,
+    normalize_permission,
+)
+
+
+def test_metadata_helpers():
+    """期限与权限字段的归一化、旧数据兜底、过期判断（不落盘、不联网）。"""
+    today = datetime.date.today()
+    # 默认 7 天：None 归一到基准日 + 7 天，未传基准日时才用今天
+    assert normalize_expiry(None) == (today + datetime.timedelta(days=7)).isoformat()
+    base = datetime.date(2026, 1, 2)
+    assert normalize_expiry(None, base) == "2026-01-09"
+    # 指定日期 / datetime / date 都归一到 ISO
+    assert normalize_expiry("2026-12-31") == "2026-12-31"
+    assert normalize_expiry(datetime.date(2026, 12, 31)) == "2026-12-31"
+    assert normalize_expiry(datetime.datetime(2026, 12, 31, 8, 30)) == "2026-12-31"
+    # 永久保持不变
+    assert normalize_expiry("永久") == "永久"
+    # 权限归一与非法值拒绝
+    assert normalize_permission("member") == "member"
+    try:
+        normalize_permission("admin")
+        raise AssertionError("非法权限未拒绝")
+    except ValueError:
+        pass
+
+    # 旧数据兜底：缺少 time 时按 create_time 后 7 天计算
+    created = today - datetime.timedelta(days=1)
+    old = metadata_with_defaults({"source": "x.pdf", "create_time": created.isoformat()})
+    assert old["permission"] == "public"
+    assert old["time"] == (created + datetime.timedelta(days=7)).isoformat()
+    # 旧数据缺少或损坏 create_time 时逻辑过期，禁止按今天滚动续期
+    empty = metadata_with_defaults({})
+    assert empty["permission"] == "public"
+    assert empty["time"] == "1970-01-01"
+    assert is_expired(empty) is True
+    broken = metadata_with_defaults({"source": "bad.pdf", "create_time": "not-a-date"})
+    assert broken["time"] == "1970-01-01"
+    assert is_expired(broken) is True
+
+    # 过期判断：昨天过期 / 今天仍可用 / 明天可用 / 永久不过期
+    assert is_expired({"time": (today - datetime.timedelta(days=1)).isoformat()}) is True
+    assert is_expired({"time": today.isoformat()}) is False
+    assert is_expired({"time": (today + datetime.timedelta(days=1)).isoformat()}) is False
+    assert is_expired({"time": "永久"}) is False
+    print("8. 元数据归一化 / 旧数据兜底 / 过期判断 ✓")
+    return 1
 
 
 def reset():
@@ -55,6 +106,7 @@ def new_instance():
 
 def run():
     passed = 0
+    passed += test_metadata_helpers()
     reset()
 
     # 1. 冷启动：没有 pkl，索引为空，不报错
@@ -115,6 +167,24 @@ def run():
     a.build_bm25(["LoRA 的 A 矩阵用随机高斯初始化。"], "l.pdf", [5])
     assert len(e.bm25_corpus) == 4, "检索实例应该看到 4 块，实际 %d" % len(e.bm25_corpus)
     print("7. 入库后检索侧实例块数变成 %d ✓" % len(e.bm25_corpus))
+    passed += 1
+
+    # 9. build_bm25 写入 time 与 permission（默认 7 天 + public）
+    reset()
+    f = new_instance()
+    f.load_cache()
+    f.build_bm25(["新增字段测试块。"], "m.pdf", [1])
+    meta = f.bm25_chunk_source[0]
+    assert meta["permission"] == "public", meta
+    assert meta["time"] == normalize_expiry(None), meta
+    # 显式传入指定期限与权限也写入
+    g = new_instance()
+    g.load_cache()
+    g.build_bm25(["指定期限测试块。"], "n.pdf", [1], time="2027-01-01", permission="internal")
+    meta2 = g.bm25_chunk_source[-1]
+    assert meta2["time"] == "2027-01-01", meta2
+    assert meta2["permission"] == "internal", meta2
+    print("9. build_bm25 写入 time 与 permission ✓")
     passed += 1
 
     print("\n全部通过（%d 项）" % passed)

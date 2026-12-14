@@ -24,6 +24,7 @@ Streamlit采用重渲染机制，点击按钮后页面刷新，脚本会完整�
 # 因为 settings 里那句同步是靠「streamlit 已在 sys.modules 里」来判断要不要执行的。
 import streamlit as st
 from app.rag.knolege import *
+import datetime
 import json
 import re
 import json
@@ -252,6 +253,19 @@ file=st.file_uploader(
     type=["pdf","txt","csv"],
     accept_multiple_files=False,
 )
+permission_label = st.selectbox("文档权限", ["公用", "会员", "内部"])
+permission = {"公用": "public", "会员": "member", "内部": "internal"}[permission_label]
+expiry_mode = st.selectbox("存储期限", ["默认（7天）", "指定过期时间", "永久"])
+if expiry_mode == "指定过期时间":
+    expiry_time = st.date_input(
+        "过期时间（当天仍可使用）",
+        value=datetime.date.today() + datetime.timedelta(days=7),
+        min_value=datetime.date.today(),
+    ).isoformat()
+elif expiry_mode == "永久":
+    expiry_time = "永久"
+else:
+    expiry_time = None
 
 # service 和 pending_task 必须挂在 session_state 上：
 # 页面每次重跑都会把模块级变量重置，只有 session_state 能跨重跑活下来。
@@ -287,7 +301,8 @@ if file is not None:
                 file_base_str=base64.b64encode(a).decode("utf-8")
                 # 返回值有三种形态，见 knolege.upload_str_pdf 的说明：
                 #   False → 完全重复；True → 已入库；dict → 有相似文档，等用户决定
-                result,old_file_name,new_file_name=st.session_state["service"].upload_str_pdf(file_base_str,filename=name)
+                result,old_file_name,new_file_name=st.session_state["service"].upload_str_pdf(
+                    file_base_str,filename=name,time=expiry_time,permission=permission)
                 if result is False:
                     st.warning("该文件MD5已存在，完全重复，跳过本次上传")
                     st.session_state.pending_task = None
@@ -310,7 +325,9 @@ if file is not None:
                             "agent_suggest": f"""相似度判断：{agent_json["sim_desc"]}
                             推荐操作：{agent_json["action"]}
                             理由：{agent_json["reason"]}""",
-                            "pdf_base64": file_base_str
+                            "pdf_base64": file_base_str,
+                            "time": expiry_time,
+                            "permission": permission,
                         }
                     else:
                         st.error("智能体返回结果解析失败，请重试上传！")
@@ -349,7 +366,9 @@ if st.session_state.pending_task is not None:
             st.session_state["service"].delete_file(task["old_filename"])
         # 带上 base64 一起传：内存里那份解析结果未必还在，
         # 没了就靠它重新解析入库，不再依赖"上传时的缓存还活着"这个前提
-        saved,_,_=st.session_state["service"].real_save_pdf(task["new_filename"],task["pdf_base64"])
+        saved,_,_=st.session_state["service"].real_save_pdf(
+            task["new_filename"],task["pdf_base64"],
+            time=task.get("time"),permission=task.get("permission","public"))
         if saved is not None and not same_name:
             st.session_state["service"].delete_file(task["old_filename"])
         st.session_state.pending_task = None
@@ -360,7 +379,9 @@ if st.session_state.pending_task is not None:
             st.rerun()
 
     if btn_both:
-        saved,_,_=st.session_state["service"].real_save_pdf(task["new_filename"],task["pdf_base64"])
+        saved,_,_=st.session_state["service"].real_save_pdf(
+            task["new_filename"],task["pdf_base64"],
+            time=task.get("time"),permission=task.get("permission","public"))
         st.session_state.pending_task = None
         if saved is None:
             st.error("待入库的解析结果已丢失，请重新上传这个文件")

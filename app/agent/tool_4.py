@@ -2,11 +2,9 @@ def list_documents():
     """列出本地文献库里有哪些文献（文件名、标题、页数）。
        不知道库里有什么、或者要覆盖多篇文献时，先调用这个再检索。
     """
-    # 结构化结果里就有标题和页数，不用翻向量库，也不花模型调用，几乎瞬时返回。
-    # 这个工具解决的是一个很实际的问题：模型不知道库里有什么，只能猜关键词，
-    # 猜偏一次就白花十几秒。有了文件名和标题，它可以直接按标题检索。
-    from app.extract.paper_extractor import load_structured
-    docs = load_structured()
+    # 通过检索门面取未过期文档，与页面和 API 共用同一套期限判断。
+    from app.rag.vctor import vctor_story_search
+    docs = vctor_story_search().get_structured_all()
     if not docs:
         return "本地文献库是空的，一篇文献都没有。"
     lines = []

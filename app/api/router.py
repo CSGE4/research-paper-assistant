@@ -231,7 +231,7 @@ def health():
 
     返回里三个字段的来历：
       chunks     向量库里实际有多少条记录（数 ids 的长度，不依赖文件）
-      documents  结构化结果文件里有几篇（读 chroma_structured.json）
+      documents  结构化结果里有几篇未过期文档（期限取 Chroma metadata）
       model      当前用的对话模型名。这里是硬编码的字符串，改模型时记得同步改
                  （它只是个展示字段，不影响实际调用——真正用哪个模型在
                   app/agent/agent.py 里构造 ChatOpenAI 的地方）
@@ -240,31 +240,27 @@ def health():
     之后走 _search_service() 的单例，不再重复。所以探针第一次探可能稍慢，
     这是正常的，不是接口卡了。
     """
-    from app.extract.paper_extractor import load_structured
-
-    ids = _search_service().get_all()["ids"]
+    service = _search_service()
+    ids = service.get_all()["ids"]
+    docs = service.get_structured_all()
     return {
         "status": "ok",
         "chunks": len(ids),
-        "documents": len(load_structured() or {}),
+        "documents": len(docs),
         "model": "qwen3.8-flash",
     }
 
 
 @router.get("/documents", summary="库里有哪些文献")
 def documents():
-    """只读结构化结果文件，不碰向量库、不调模型，毫秒级返回。
+    """读取结构化结果和 Chroma metadata，只列未过期文档，不调生成模型。
 
-    和 /health 的区别：/health 要打开向量库（1~2 秒），这个只读一个 JSON 文件。
-    所以想探活优先用 /health（它验证的是「检索层能不能用」），
-    只想列表格用这个（不触发任何重初始化）。
+    和 /health 一样会初始化检索层；过期文档只是不展示，不会在这里物理删除。
 
     返回里 title 可能为 None：结构化抽取认不出的标题就是 None，
     不要当成空字符串——前端据此决定要不要显示标题。
     """
-    from app.extract.paper_extractor import load_structured
-
-    docs = load_structured() or {}
+    docs = _search_service().get_structured_all()
     items = []
     for name in sorted(docs):
         info = docs.get(name) or {}
@@ -273,6 +269,8 @@ def documents():
             "name": name,
             "title": (title.get("value") or "").strip() or None,
             "page_count": info.get("page_count"),
+            "time": info.get("time"),
+            "permission": info.get("permission"),
         })
     return {"count": len(items), "documents": items}
 
@@ -314,6 +312,8 @@ def search(req: SearchRequest):
                 "source": hit["metadata"].get("source"),
                 "page": hit["metadata"].get("page_number"),
                 "language": hit["metadata"].get("language"),
+                "time": hit["metadata"].get("time"),
+                "permission": hit["metadata"].get("permission"),
                 "text": hit["text"],
             }
             for hit in hits
