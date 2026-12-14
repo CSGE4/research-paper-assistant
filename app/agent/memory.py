@@ -1,3 +1,10 @@
+"""
+estimate_tokens：估算单调记忆的token
+_is_final_ai_message：判断AIMessages是不是最终回答
+filter_dialogue：过滤记忆，只保留AI和Human   message
+truncate_by_tokens：截断记忆
+get_clean_history：对外入口
+"""
 """统一会话记忆层：三个模型（意图识别、闲聊、检索）共用的干净历史。
 
 为什么单独抽出这个模块：

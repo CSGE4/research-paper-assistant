@@ -51,6 +51,99 @@ router = APIRouter()
 
 
 # ══════════════════════════════════════════════════════════════════
+# SSE 实现
+#
+# SSE（Server-Sent Events）的协议就一句话：
+#   一个 HTTP 响应不结束，服务端一直往里写「一条一条记录」，客户端读到一条处理一条。
+#
+# 一条记录的格式（注意空行是分隔符，不能省）：
+#     event: delta\\n          ← 事件名，客户端按它决定怎么处理
+#     data: {"text":"答"}\\n   ← 内容，必须是字符串（所以这里要 json.dumps）
+#     \\n                      ← 空行 = 这条记录结束
+#
+# 实际发出去的字节长这样（一次 delta）：
+#     event: delta\\ndata: {"text": "LoRA "}\\n\\n
+#
+# 和 WebSocket 的区别：SSE 是单向的（服务端 → 客户端）、纯文本、走普通 HTTP，
+# 不需要握手升级、不需要心跳。这里只需要「服务端慢慢说」，用 SSE 就够了。
+# ══════════════════════════════════════════════════════════════════
+
+def _sse(event, data):
+    """把一条事件拼成 SSE 的字节格式。
+
+    data 用 ensure_ascii=False：中文直接发原文，不转成 \\uXXXX。
+    转成转义序列虽然也合法，但抓包和日志里全是乱码，排查时很痛苦；
+    而且体积会大 5 倍左右（一个汉字变成 6 个字符）。
+    """
+    return "event: %s\ndata: %s\n\n" % (event, json.dumps(data, ensure_ascii=False))
+
+
+def _events(req, thread_id):
+    """同步生成器：把 agent 的流式输出翻译成 SSE 事件。
+
+    为什么这里不能写成 async def：
+      agent.stream 是阻塞调用（内部同步等模型返回）。如果写成 async def，
+      它会占住事件循环，整个服务在这几秒里没法处理别的请求。
+      写成普通函数返回同步生成器，Starlette 会自动把它放进线程池逐条取，
+      每条 yield 之间不占用事件循环。这是「用同步写法拿到并发安全」的标准做法。
+
+    为什么只取 langgraph_node == "model"：
+      stream_mode="messages" 会把图里每个节点产出的消息都吐出来。
+      工具节点（local_search）产出的内容是检索到的原文块，几千字，
+      用户不需要看到它们——直接转发的话页面上会先刷一大段论文原文。
+      "model" 是真正生成回答的那个节点。
+
+    为什么跳过带 tool_call_chunks 的块：
+      模型决定调工具时也会产出正文，通常是「让我先查一下」这类过渡语。
+      这些不进入最终答案，转发出去会变成一句莫名其妙的半截话。
+
+    为什么撞上限的替换放在这里而不是每吐一条时判断：
+      中间件那句英文提示是完整答案的一部分，只有等整段收完才知道它是不是「没答出来」。
+      所以先攒进 answer，最后用和 qa.ask 完全相同的 is_refusal 判一次。
+      两条路共用同一个判定函数，才不会出现「同步接口说人话、流式接口说英文」。
+    """
+    from langchain.messages import HumanMessage
+
+    yield _sse("start", {"thread_id": thread_id, "use_web": req.use_web})
+
+    answer = ""
+    try:
+        for chunk, meta in _main_agent().stream(
+            {"messages": [HumanMessage(req.question)]},
+            # config 里的 thread_id 决定接哪段记忆，和 /chat 的身份必须一致
+            config={"configurable": {"thread_id": thread_id}},
+            # context 是这一轮的行为开关，use_web 会被 pick_prompt 读走，
+            # 决定用「只查库」还是「允许联网」那套提示词
+            context={"use_web": req.use_web},
+            stream_mode="messages",
+        ):
+            # 只取 model 节点：工具节点的内容（检索到的原文块）不是给用户看的
+            if meta.get("langgraph_node") != "model":
+                continue
+            # 带 tool_call_chunks 说明这一轮在点工具，它的正文只是「让我先查一下」这类过渡语
+            if getattr(chunk, "tool_call_chunks", None):
+                continue
+            piece = chunk.content
+            if not piece:
+                continue
+            # 有的模型把 content 返回成分段列表（多模态格式），统一转成字符串
+            if not isinstance(piece, str):
+                piece = str(piece)
+            answer += piece
+            yield _sse("delta", {"text": piece})
+    except Exception as e:
+        # 流已经开始了（200 和响应头都发出去了），没法再改 HTTP 状态码，
+        # 只能用一条 error 事件告诉客户端「后面没有了，这是原因」。
+        yield _sse("error", {"error": "%s: %s" % (type(e).__name__, e)})
+        return
+
+    # 和 qa.ask 用同一个判定函数：撞上限的提示只在一处定义，两条路口径才对得上
+    if answer and is_refusal(answer):
+        answer = LIMIT_NOTICE
+    yield _sse("done", {"thread_id": thread_id, "answer": answer})
+
+
+# ══════════════════════════════════════════════════════════════════
 # 单例区
 #
 # lru_cache(maxsize=1) 在这里当「延迟加载的全局变量」用：
@@ -295,95 +388,3 @@ def chat_stream(req: ChatRequest):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
-
-
-# ══════════════════════════════════════════════════════════════════
-# SSE 实现
-#
-# SSE（Server-Sent Events）的协议就一句话：
-#   一个 HTTP 响应不结束，服务端一直往里写「一条一条记录」，客户端读到一条处理一条。
-#
-# 一条记录的格式（注意空行是分隔符，不能省）：
-#     event: delta\\n          ← 事件名，客户端按它决定怎么处理
-#     data: {"text":"答"}\\n   ← 内容，必须是字符串（所以这里要 json.dumps）
-#     \\n                      ← 空行 = 这条记录结束
-#
-# 实际发出去的字节长这样（一次 delta）：
-#     event: delta\\ndata: {"text": "LoRA "}\\n\\n
-#
-# 和 WebSocket 的区别：SSE 是单向的（服务端 → 客户端）、纯文本、走普通 HTTP，
-# 不需要握手升级、不需要心跳。这里只需要「服务端慢慢说」，用 SSE 就够了。
-# ══════════════════════════════════════════════════════════════════
-def _sse(event, data):
-    """把一条事件拼成 SSE 的字节格式。
-
-    data 用 ensure_ascii=False：中文直接发原文，不转成 \\uXXXX。
-    转成转义序列虽然也合法，但抓包和日志里全是乱码，排查时很痛苦；
-    而且体积会大 5 倍左右（一个汉字变成 6 个字符）。
-    """
-    return "event: %s\ndata: %s\n\n" % (event, json.dumps(data, ensure_ascii=False))
-
-
-def _events(req, thread_id):
-    """同步生成器：把 agent 的流式输出翻译成 SSE 事件。
-
-    为什么这里不能写成 async def：
-      agent.stream 是阻塞调用（内部同步等模型返回）。如果写成 async def，
-      它会占住事件循环，整个服务在这几秒里没法处理别的请求。
-      写成普通函数返回同步生成器，Starlette 会自动把它放进线程池逐条取，
-      每条 yield 之间不占用事件循环。这是「用同步写法拿到并发安全」的标准做法。
-
-    为什么只取 langgraph_node == "model"：
-      stream_mode="messages" 会把图里每个节点产出的消息都吐出来。
-      工具节点（local_search）产出的内容是检索到的原文块，几千字，
-      用户不需要看到它们——直接转发的话页面上会先刷一大段论文原文。
-      "model" 是真正生成回答的那个节点。
-
-    为什么跳过带 tool_call_chunks 的块：
-      模型决定调工具时也会产出正文，通常是「让我先查一下」这类过渡语。
-      这些不进入最终答案，转发出去会变成一句莫名其妙的半截话。
-
-    为什么撞上限的替换放在这里而不是每吐一条时判断：
-      中间件那句英文提示是完整答案的一部分，只有等整段收完才知道它是不是「没答出来」。
-      所以先攒进 answer，最后用和 qa.ask 完全相同的 is_refusal 判一次。
-      两条路共用同一个判定函数，才不会出现「同步接口说人话、流式接口说英文」。
-    """
-    from langchain.messages import HumanMessage
-
-    yield _sse("start", {"thread_id": thread_id, "use_web": req.use_web})
-
-    answer = ""
-    try:
-        for chunk, meta in _main_agent().stream(
-            {"messages": [HumanMessage(req.question)]},
-            # config 里的 thread_id 决定接哪段记忆，和 /chat 的身份必须一致
-            config={"configurable": {"thread_id": thread_id}},
-            # context 是这一轮的行为开关，use_web 会被 pick_prompt 读走，
-            # 决定用「只查库」还是「允许联网」那套提示词
-            context={"use_web": req.use_web},
-            stream_mode="messages",
-        ):
-            # 只取 model 节点：工具节点的内容（检索到的原文块）不是给用户看的
-            if meta.get("langgraph_node") != "model":
-                continue
-            # 带 tool_call_chunks 说明这一轮在点工具，它的正文只是「让我先查一下」这类过渡语
-            if getattr(chunk, "tool_call_chunks", None):
-                continue
-            piece = chunk.content
-            if not piece:
-                continue
-            # 有的模型把 content 返回成分段列表（多模态格式），统一转成字符串
-            if not isinstance(piece, str):
-                piece = str(piece)
-            answer += piece
-            yield _sse("delta", {"text": piece})
-    except Exception as e:
-        # 流已经开始了（200 和响应头都发出去了），没法再改 HTTP 状态码，
-        # 只能用一条 error 事件告诉客户端「后面没有了，这是原因」。
-        yield _sse("error", {"error": "%s: %s" % (type(e).__name__, e)})
-        return
-
-    # 和 qa.ask 用同一个判定函数：撞上限的提示只在一处定义，两条路口径才对得上
-    if answer and is_refusal(answer):
-        answer = LIMIT_NOTICE
-    yield _sse("done", {"thread_id": thread_id, "answer": answer})
