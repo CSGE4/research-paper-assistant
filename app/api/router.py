@@ -35,14 +35,18 @@
     所以用 lru_cache 做成「第一次真正用到才建」，见下面的单例区。
 """
 
+import base64
+import binascii
 import functools
 import json
+import re
+import threading
 import uuid
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import RedirectResponse, StreamingResponse
 
-from app.api.schemas import ChatRequest, SearchRequest
+from app.api.schemas import ChatRequest, SearchRequest, UploadConfirmRequest, UploadRequest
 from app.rag.search_budget import LIMIT_NOTICE, is_refusal
 
 # 路由表本体。所有 @router.get / @router.post 都注册在这上面，
@@ -247,7 +251,7 @@ def health():
         "status": "ok",
         "chunks": len(ids),
         "documents": len(docs),
-        "model": "qwen3.8-flash",
+        "model": "qwen3.8-flash",           #标记
     }
 
 
@@ -319,6 +323,224 @@ def search(req: SearchRequest):
             for hit in hits
         ],
     }
+
+
+# ══════════════════════════════════════════════════════════════════
+# 文档入库
+#
+# 对应 Streamlit 首页 web.py 的「上传 PDF 并入库」流程，业务全部复用
+# app/rag/knolege.py，这里只做三件事：
+#   1) 校验请求（文件名、base64、期限、权限）
+#   2) 调 upload_str_pdf / real_save_pdf，把三种返回形态翻译成 JSON
+#   3) 撞到相似文档时把任务挂起，等 /upload/confirm 做决定
+#
+# 和 web.py 的一处差异：web.py 把 pending_task 存在 st.session_state；
+# 这里没有会话，挂起任务放在进程内存的 _PENDING_UPLOADS 里（重启即丢失，
+# 丢的只是待确认状态，不涉及任何已写入的数据）。
+# ══════════════════════════════════════════════════════════════════
+@functools.lru_cache(maxsize=1)
+def _upload_service():
+    """入库用的 Knolege 实例。
+
+    和 _search_service() 是两个对象：和项目原设计一致（web.py 每个会话一个
+    Knolege，vctor.py 一个 Knolege）。共享状态（BM25 索引、块语言缓存）
+    都挂在 Knolege 类属性上，所以入库后检索侧能立刻看到新块。
+    """
+    from app.rag.knolege import Knolege
+    return Knolege()
+
+
+# 挂起的相似文档任务：{upload_id: {...}}。
+# 上传和确认都要改库（删旧文档、写新文档），用一把锁串行化，避免两个请求
+# 同时入库把 md5.txt / embedding.json 写坏。只锁上传路径，不影响 /chat。
+_UPLOAD_LOCK = threading.Lock()
+_PENDING_UPLOADS = {}
+
+
+def _agent_message_text(result):
+    """从 upload_str_pdf 返回的 agent 结果里取最后一条消息的文本。"""
+    if isinstance(result, dict):
+        messages = result.get("messages") or []
+        if messages:
+            last = messages[-1]
+            content = last.get("content") if isinstance(last, dict) else getattr(last, "content", None)
+            if isinstance(content, list):
+                parts = []
+                for part in content:
+                    if isinstance(part, str):
+                        parts.append(part)
+                    elif isinstance(part, dict) and part.get("text"):
+                        parts.append(str(part["text"]))
+                content = "".join(parts)
+            if content is not None:
+                return str(content)
+    return str(result)
+
+
+def _parse_agent_suggestion(text):
+    """从模型回复里抠出 sim_desc / action / reason，失败返回 None。
+
+    逻辑与 web.py 的 parse_agent_json 保持一致：先找 ```json 代码块，
+    找不到再按大括号兜底；中文引号替换成英文引号后再解析。
+    """
+    match = re.search(r"```json(.*?)```", text, re.S)
+    if match:
+        candidate = match.group(1).strip()
+    else:
+        match = re.search(r"(\{.*?\})", text, re.S)
+        if not match:
+            return None
+        candidate = match.group(1).strip()
+    candidate = candidate.replace("“", '"').replace("”", '"')
+    try:
+        data = json.loads(candidate)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not {"sim_desc", "action", "reason"}.issubset(data.keys()):
+        return None
+    return {key: str(data.get(key, "")) for key in ("sim_desc", "action", "reason")}
+
+
+@router.post("/upload", summary="上传 PDF 并入库")
+def upload(req: UploadRequest):
+    """上传一份 PDF：解析 → 查重 → 相似度判断 → 入库或挂起等待确认。
+
+    返回 status 有三种：
+      duplicate  MD5 命中，内容完全重复，什么都没做
+      saved      无相似文档，已经入库完成
+      pending    命中相似文档（相似度 ≥ 0.8），还没写库；带 upload_id 和智能体建议，
+                 由客户端调 /upload/confirm 三选一（overwrite / keep_both / cancel）
+
+    耗时较长（解析 + embedding + 切块 + 结构化抽取，可能数十秒），
+    前端需要提示用户不要重复提交。出错返回 502，detail 带异常类型。
+    """
+    filename = req.filename.replace("\\", "/").split("/")[-1].strip()
+    if not filename:
+        raise HTTPException(status_code=400, detail="文件名不能为空")
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="目前仅支持 .pdf 文件入库（txt / csv 目前只是预留入口）")
+
+    from app.rag.knolege import normalize_expiry
+    try:
+        expiry = normalize_expiry(req.time)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="过期时间格式不对：应为 YYYY-MM-DD 或「永久」")
+
+    content = "".join(req.content.split())
+    if content.startswith("data:") and "," in content:
+        content = content.split(",", 1)[1]
+    try:
+        base64.b64decode(content, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="content 不是合法的 base64 字符串")
+
+    with _UPLOAD_LOCK:
+        try:
+            result, old_file_name, new_file_name = _upload_service().upload_str_pdf(
+                content, filename=filename, time=expiry, permission=req.permission
+            )
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(
+                status_code=502,
+                detail="入库失败：%s: %s" % (type(e).__name__, e),
+            )
+
+        # 形态一：MD5 命中，完全重复
+        if result is False:
+            return {
+                "status": "duplicate",
+                "filename": filename,
+                "message": "该文件 MD5 已存在，内容完全重复，已跳过本次上传",
+            }
+
+        # 形态二：无相似文档，已经入库
+        if result is True:
+            return {
+                "status": "saved",
+                "filename": new_file_name,
+                "old_filename": None,
+                "time": expiry,
+                "permission": req.permission,
+                "message": "文档入库完成，无相似文档",
+            }
+
+        # 形态三：命中相似文档，挂起等确认（还没有写库）
+        raw_text = _agent_message_text(result)
+        upload_id = uuid.uuid4().hex[:12]
+        _PENDING_UPLOADS[upload_id] = {
+            "old_filename": old_file_name,
+            "new_filename": new_file_name,
+            "content": content,
+            "time": expiry,
+            "permission": req.permission,
+        }
+        return {
+            "status": "pending",
+            "upload_id": upload_id,
+            "old_filename": old_file_name,
+            "new_filename": new_file_name,
+            "time": expiry,
+            "permission": req.permission,
+            "suggestion": _parse_agent_suggestion(raw_text),
+            "suggestion_raw": raw_text[:1000],
+            "message": "检测到相似文档，等待确认后再入库",
+        }
+
+
+@router.post("/upload/confirm", summary="确认相似文档的处理方式")
+def upload_confirm(req: UploadConfirmRequest):
+    """对挂起任务做决定：
+
+    overwrite  覆盖旧文档入库。同名必须「先删旧再写新」（块数可能变少，
+               不删会残留旧的高编号块）；不同名反过来「先写新、成功后再删旧」。
+    keep_both  两篇全部保留，直接入库。
+    cancel     取消本次上传，什么都没写过，直接丢弃挂起任务。
+
+    失败时把任务放回挂起表，允许用户重试或改选。任务不存在返回 404。
+    """
+    with _UPLOAD_LOCK:
+        task = _PENDING_UPLOADS.pop(req.upload_id, None)
+        if task is None:
+            raise HTTPException(status_code=404, detail="待确认任务不存在或已失效，请重新上传该文件")
+
+        service = _upload_service()
+        if req.action == "cancel":
+            service.temp_pdf.pop(task["new_filename"], None)
+            return {"status": "cancelled", "action": "cancel", "message": "已取消，本次文件不会入库"}
+
+        same_name = task["old_filename"] == task["new_filename"]
+        try:
+            if req.action == "overwrite" and same_name:
+                service.delete_file(task["old_filename"])
+            saved, _, saved_name = service.real_save_pdf(
+                task["new_filename"],
+                task["content"],
+                time=task.get("time"),
+                permission=task.get("permission", "public"),
+            )
+            if saved is not None and req.action == "overwrite" and not same_name:
+                service.delete_file(task["old_filename"])
+        except Exception as e:
+            _PENDING_UPLOADS[req.upload_id] = task
+            raise HTTPException(
+                status_code=502,
+                detail="入库失败：%s: %s" % (type(e).__name__, e),
+            )
+
+        if saved is None:
+            _PENDING_UPLOADS[req.upload_id] = task
+            raise HTTPException(status_code=502, detail="待入库的解析结果已丢失，请重新上传这个文件")
+
+        return {
+            "status": "saved",
+            "action": req.action,
+            "filename": saved_name,
+            "removed_old": task["old_filename"] if req.action == "overwrite" else None,
+            "message": "操作完成：已覆盖旧文档，新文档入库成功" if req.action == "overwrite"
+                       else "操作完成：新旧文档全部入库",
+        }
 
 
 @router.post("/chat", summary="问一句，等完整回答")

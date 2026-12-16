@@ -111,6 +111,34 @@ class SearchRequest(RequestBase):
     )
 
 
+class UploadRequest(RequestBase):
+    """POST /upload 的请求体：上传一份 PDF 并入库。
+
+    文件内容走 base64 字符串而不是 multipart：
+    一是业务层 Knolege.upload_str_pdf 本来就收 base64，
+    二是 multipart 需要额外装 python-multipart，这里不新增依赖。
+    """
+
+    filename: str = Field(..., min_length=1, description="PDF 文件名，只取最后一段，必须以 .pdf 结尾")
+    content: str = Field(..., min_length=1, description="PDF 文件的 base64 编码（不含 data: 前缀也可）")
+    permission: Literal["public", "member", "internal"] = Field(
+        "public", description="文档权限：public 公用 / member 会员 / internal 内部"
+    )
+    time: str | None = Field(
+        None,
+        description="过期时间：YYYY-MM-DD 或字符串「永久」；不传则按今天起默认保留 7 天",
+    )
+
+
+class UploadConfirmRequest(RequestBase):
+    """POST /upload/confirm 的请求体：对挂起的相似文档任务做决定。"""
+
+    upload_id: str = Field(..., min_length=1, description="POST /upload 返回的待确认任务 id")
+    action: Literal["overwrite", "keep_both", "cancel"] = Field(
+        ..., description="overwrite 覆盖旧文档 / keep_both 两篇都保留 / cancel 取消本次上传"
+    )
+
+
 class ChatRequest(RequestBase):
     """POST /chat 和 POST /chat/stream 共用的请求体：跑一整轮问答。
 

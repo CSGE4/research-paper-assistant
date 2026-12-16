@@ -34,8 +34,10 @@
     全局异常兜底          本文件里 @app.exception_handler(Exception)
 """
 
+from pathlib import Path
 from fastapi import FastAPI
-
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from app.api.router import router
 from app.core.settings import setting
 
@@ -52,6 +54,23 @@ app = FastAPI(
     description=setting.web.description,
 )
 
+# 前端控制台的静态目录：固定在 fastapi_web.py 同级的 static/ 下。
+# 用 __file__ 定位，跟从哪个目录启动无关（和 .env 从 APP_ROOT 读是同一个思路）。
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+# 根路径直接跳到前端控制台。
+# 必须写在 include_router 之前：FastAPI 按注册顺序匹配，先注册的 "/" 会遮蔽
+# router.py 里那条 "/" → /docs 的跳转（/docs 本身不受影响，仍可直接访问）。
+@app.get("/", include_in_schema=False)
+def home():
+    return RedirectResponse("/ui/")
+
+
+# /ui 下托管前端静态文件；html=True 让 /ui/ 自动返回 index.html。
+# 页面里的接口请求都是相对路径，和后端同源，不需要额外配 CORS。
+app.mount("/ui", StaticFiles(directory=STATIC_DIR, html=True), name="ui")
+
 # 把 router 里注册的所有路由复制到 app 上。
 # 这一步是「复制」不是「引用」：include_router 执行完之后，app 自己持有一份路由表，
 # 之后再往 router 里加路由不会自动同步——所以新增接口要重启进程才看得到
@@ -62,3 +81,12 @@ app = FastAPI(
 #   tags     6 个接口分不出有意义的分组；等拆成「检索」「问答」两个 router 时再加，
 #            那时 /docs 页面会按 tag 折叠成两组
 app.include_router(router)
+# 放在文件最后面
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(
+        "fastapi_web:app",
+        host="127.0.0.1",
+        port=8001,
+        reload=True
+    )
