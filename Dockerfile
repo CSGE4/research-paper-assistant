@@ -7,14 +7,17 @@
 # 文献助手（research-paper-assistant）镜像
 #
 # 这个项目有两个可跑的服务，共用同一份代码和同一套配置：
-#   1) Streamlit 页面  —— web.py + pages/app.py，主界面，默认启动这个
-#   2) FastAPI 接口    —— fastapi_web.py，给程序调用，用 APP=api 切换
+#   1) FastAPI         —— fastapi_web.py，默认启动这个；/ 会跳转到 /ui/ 前端控制台，
+#                         同时提供 /docs 和全部业务接口
+#   2) Streamlit 页面  —— web.py + pages/app.py，旧主界面，用 APP=streamlit 切换
 #
 # 一份 Dockerfile 同时支持两者，靠运行时环境变量 APP 选择，见文件最后的 CMD。
 #
 # 构建：docker build -t paper-assistant .
-# 运行：docker run --rm -p 8501:8501 --env-file .env paper-assistant
-# 换接口：docker run --rm -p 8000:8000 -e APP=api -e PORT=8000 --env-file .env paper-assistant
+# 运行（默认 FastAPI，打开 http://localhost:8000/ 自动进入控制台）：
+#   docker run --rm -p 8000:8000 --env-file .env paper-assistant
+# 换回 Streamlit：
+#   docker run --rm -p 8501:8501 -e APP=streamlit -e PORT=8501 --env-file .env paper-assistant
 #
 # 构建前必须确认 .dockerignore 存在：Dockerfile 里是 COPY . .，
 # 没有它 .env 里的三个 API 密钥会被打进镜像。
@@ -120,7 +123,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 #   __pycache__   本机编译出来的字节码，跟镜像里的路径对不上，反而可能惹麻烦
 #
 # 下面这些数据文件是【有意】打进镜像的，因为这个项目要能「开箱即用」：
-#   chroma/                 向量库（6 篇论文、727 个文本块，约 10.6 MB）
+#   chroma/                 向量库（7 篇论文、976 个文本块，约 11 MB）
 #   bm25.pkl                BM25 分词结果与块归属（1.2 MB）
 #   embedding.json          页级向量，入库时查重用（4 MB）
 #   chroma_structured.json  结构化抽取结果（2 MB）
@@ -141,26 +144,27 @@ RUN chown appuser:appuser /app
 # -----------------------------------------------------------------------------
 # 运行期环境变量
 #
-# APP  选择跑哪个服务：streamlit（默认）或 api
-# PORT 监听端口。默认 8501 是 Streamlit 的惯例端口；跑接口时建议 -e PORT=8000
+# APP  选择跑哪个服务：api（默认，FastAPI + /ui/ 控制台）或 streamlit
+# PORT 监听端口。不设时按服务给默认值：FastAPI 用 8000，Streamlit 用 8501（见文件末尾 CMD）。
+#      显式传 -e PORT= 时以传入值为准，两种服务都认。
 #
-# STREAMLIT_SERVER_* 这几个是 Streamlit 在容器里必须调的东西：
+# STREAMLIT_SERVER_* 这几个是 Streamlit 在容器里必须调的东西（默认跑 FastAPI 时用不到，
+# 只有 APP=streamlit 时才生效，留着不影响）：
 #   headless=true           不尝试打开浏览器（容器里没有浏览器，不设会报错并退出）
 #   address=0.0.0.0         监听所有网卡。只监听 127.0.0.1 的话宿主机连不进来
 #   file_watcher_type=none  关掉文件监视。容器的文件系统不触发 inotify，
 #                           留着只是白占内存（免费/小内存机器上这点内存很值钱）
 #   gatherUsageStats=false  不往 Streamlit 上报使用统计
 # -----------------------------------------------------------------------------
-ENV APP=streamlit \
-    PORT=8501 \
+ENV APP=api \
     STREAMLIT_SERVER_HEADLESS=true \
     STREAMLIT_SERVER_ADDRESS=0.0.0.0 \
     STREAMLIT_SERVER_FILE_WATCHER_TYPE=none \
     STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 
-# 8501 给 Streamlit，8000 给 FastAPI。两个都声明，方便按需 -p。
+# 8000 给 FastAPI（默认），8501 给 Streamlit。两个都声明，方便按需 -p。
 # （EXPOSE 只是文档性质，真正决定能不能访问的是 docker run -p）
-EXPOSE 8501 8000
+EXPOSE 8000 8501
 
 # -----------------------------------------------------------------------------
 # 配置从哪来（重要）
@@ -200,7 +204,7 @@ EXPOSE 8501 8000
 #
 # 为什么不用「直接把 /app/chroma 挂出来」这种更省事的写法：
 #   挂【命名卷】（-v paper_data:/data）时，Docker 会把镜像里的内容复制进新卷，
-#   内置的 6 篇论文还在，行为符合直觉。
+#   内置的 7 篇论文还在，行为符合直觉。
 #   挂【宿主机空目录】（-v D:\empty:/app/chroma）时不会复制，容器看到的是空库，
 #   表现就是「明明镜像里有数据，一挂载全没了」。两者行为不同，很容易踩。
 #
@@ -215,14 +219,16 @@ USER appuser
 #
 # 用 python 的 urllib 而不是 curl，省掉一个系统包。
 # 两个服务的健康端点不一样：
+#   FastAPI     GET /health           → 默认，顺带检查向量库块数
 #   Streamlit   GET /_stcore/health   → 服务起来就返回 ok
-#   FastAPI     GET /health           → 还会顺带检查向量库块数
+#
+# 端口默认值和 CMD 保持一致：显式设了 PORT 就用 PORT，否则 FastAPI 8000 / Streamlit 8501。
 #
 # start-period 给 90 秒：容器启动时要加载 BM25 索引、打开 Chroma、初始化 jieba
 # 分词词典，实测冷启动 10~20 秒，给足余量避免被误判成不健康。
 # -----------------------------------------------------------------------------
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
-    CMD python -c "import os,urllib.request; p=os.environ.get('PORT','8501'); c={'api':'/health'}.get(os.environ.get('APP'),'/_stcore/health'); urllib.request.urlopen('http://127.0.0.1:'+p+c,timeout=4)"
+    CMD python -c "import os,urllib.request; a=os.environ.get('APP','api'); p=os.environ.get('PORT') or ('8501' if a=='streamlit' else '8000'); c='/_stcore/health' if a=='streamlit' else '/health'; urllib.request.urlopen('http://127.0.0.1:'+p+c,timeout=4)"
 
 # -----------------------------------------------------------------------------
 # 启动
@@ -239,6 +245,10 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
 # 而是在别处新建一套空库，表现得像「数据丢了」。WORKDIR /app 已经保证这一点，
 # 这里再说明一次，是因为这个坑在本地已经踩过。
 #
+# 默认分支是 FastAPI：uvicorn 起 fastapi_web:app，浏览器打开 / 会 307 到 /ui/ 控制台；
+# 只有显式 APP=streamlit 时才走 Streamlit。端口用 ${PORT:-8000} / ${PORT:-8501}，
+# 没传 PORT 时两种服务各用自己惯例端口，不会互相串。
+#
 # Streamlit 那边端口用 --server.port 传（环境变量 STREAMLIT_SERVER_PORT 也可以，
 # 但命令里传更直观，和 docker run -e PORT= 的语义一致）。
 #
@@ -248,4 +258,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
 #   而且肉眼完全看不出来。写成单行虽然丑，但 json 解析一定过——已经用
 #   json.loads() 校验过。
 # -----------------------------------------------------------------------------
-CMD ["sh", "-c", "if [ \"$APP\" = \"api\" ]; then exec python -m uvicorn fastapi_web:app --host 0.0.0.0 --port \"$PORT\"; else exec python -m streamlit run web.py --server.port \"$PORT\" --server.address 0.0.0.0; fi"]
+CMD ["sh", "-c", "if [ \"$APP\" = \"streamlit\" ]; then exec python -m streamlit run web.py --server.port \"${PORT:-8501}\" --server.address 0.0.0.0; else exec python -m uvicorn fastapi_web:app --host 0.0.0.0 --port \"${PORT:-8000}\"; fi"]
