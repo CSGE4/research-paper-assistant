@@ -31,11 +31,12 @@ from app.session import (
     FAILED,
     SUCCESS,
     UNKNOWN,
+    get_session,
     idem_run,
     session,
     session_manager,
 )
-from app.rag.knolege import Knolege
+from app.rag.knolege import Knolege, temp_cache_key
 from app.api import router as router_module
 from app.api.schemas import UploadConfirmRequest, UploadRequest
 
@@ -147,9 +148,11 @@ def test_knolege_wrappers():
     把私有实现替换成假函数，测真实包装方法的记账与重放。"""
     k = object.__new__(Knolege)
     calls = {"upload": 0}
+    cache_keys = []
 
-    def fake_upload(base64_str, filename, time=None, permission="public"):
+    def fake_upload(base64_str, filename, time=None, permission="public", cache_key=None):
         calls["upload"] += 1
+        cache_keys.append(cache_key)
         return (True, None, filename)
 
     k._upload_str_pdf = fake_upload
@@ -162,13 +165,19 @@ def test_knolege_wrappers():
     assert calls["upload"] == 2                     # 新 key 是新的逻辑调用
     k.upload_str_pdf("x", "a.pdf", session=session("kno-other"), idempotency_key="up-1")
     assert calls["upload"] == 3                     # 另一个会话不共享账本
+    assert cache_keys[0] == "kno-upload:a.pdf"      # temp_pdf 缓存键按会话隔离
+    # 不传 session 的旧调用仍用文件名本身作缓存键
+    k.upload_str_pdf("x", "a.pdf", idempotency_key="up-legacy")
+    assert cache_keys[-1] == "a.pdf"
 
     # real_save_pdf：返回 saved is None 视为失败，不缓存，可同 key 重试
     k2 = object.__new__(Knolege)
     save_calls = {"n": 0}
+    save_cache_keys = []
 
-    def fake_save(filename, base64_str=None, time=None, permission="public"):
+    def fake_save(filename, base64_str=None, time=None, permission="public", cache_key=None):
         save_calls["n"] += 1
+        save_cache_keys.append(cache_key)
         if save_calls["n"] == 1:
             return (None, None, filename)
         return (True, None, filename)
@@ -182,6 +191,7 @@ def test_knolege_wrappers():
     assert s2.idempotency["save-1"]["status"] == SUCCESS
     k2.real_save_pdf("a.pdf", session=s2, idempotency_key="save-1")
     assert save_calls["n"] == 2                     # 成功后同 key 重放，不再写库
+    assert save_cache_keys[0] == "kno-save:a.pdf"   # 取缓存用同一个会话前缀键
 
     # delete_file：成功后同 key 重放返回值，不再执行删除
     k3 = object.__new__(Knolege)
@@ -254,7 +264,6 @@ class FakeUploadService:
 
 def _use_fake(svc):
     router_module._upload_service = lambda: svc
-    router_module._PENDING_UPLOADS.clear()
 
 
 def test_upload_router_idempotency():
@@ -311,15 +320,17 @@ def test_upload_pending_replay_same_upload_id():
     assert r1["status"] == "pending" and r1["upload_id"] == r2["upload_id"]
     assert r1["old_filename"] == "old.pdf" and r1["new_filename"] == "new.pdf"
     assert svc.calls["upload"] == 1
-    assert len(router_module._PENDING_UPLOADS) == 1   # 重试没有再挂起第二份任务
-    router_module._PENDING_UPLOADS.clear()
+    pend_sess = get_session("route-pending")
+    assert len(pend_sess.pending_uploads) == 1   # 重试没有再挂起第二份任务，且挂在发起会话上
+    pend_sess.pending_uploads.clear()
     print("6. /upload 命中相似文档：同 key 重试返回同一个 upload_id，不泄漏挂起任务 ✓")
 
 
 def test_confirm_replay_after_success():
     svc = FakeUploadService()
     _use_fake(svc)
-    router_module._PENDING_UPLOADS["u1"] = {
+    sess = get_session("route-confirm-1")
+    sess.pending_uploads["u1"] = {
         "old_filename": "old.pdf",
         "new_filename": "new.pdf",
         "content": CONTENT,
@@ -334,7 +345,7 @@ def test_confirm_replay_after_success():
     assert r1 == r2
     assert r1["status"] == "saved" and r1["removed_old"] == "old.pdf"
     assert svc.calls["save"] == 1 and svc.calls["delete"] == 1   # 重试不会再写一遍 / 删一遍
-    assert "u1" not in router_module._PENDING_UPLOADS
+    assert "u1" not in sess.pending_uploads
     print("7. /upload/confirm：成功后重试直接重放响应（不再 404、不重复写库）✓")
 
 
@@ -343,7 +354,8 @@ def test_confirm_failure_then_retry():
     svc.fail_save = True
     _use_fake(svc)
     # 同名覆盖：先删旧再写新；写新失败时任务要放回挂起表
-    router_module._PENDING_UPLOADS["u2"] = {
+    sess = get_session("route-confirm-2")
+    sess.pending_uploads["u2"] = {
         "old_filename": "same.pdf",
         "new_filename": "same.pdf",
         "content": CONTENT,
@@ -356,8 +368,7 @@ def test_confirm_failure_then_retry():
         raise AssertionError("应返回 502")
     except HTTPException as e:
         assert e.status_code == 502
-    assert "u2" in router_module._PENDING_UPLOADS     # 失败后任务放回，允许重试
-    from app.session import get_session
+    assert "u2" in sess.pending_uploads     # 失败后任务放回本会话挂起表，允许重试
     assert get_session("route-confirm-2").idempotency["confirm:u2:overwrite"]["status"] == UNKNOWN
 
     svc.fail_save = False
@@ -365,8 +376,73 @@ def test_confirm_failure_then_retry():
     assert r["status"] == "saved" and r["filename"] == "same.pdf"
     assert svc.calls["save"] == 2
     assert get_session("route-confirm-2").idempotency["confirm:u2:overwrite"]["status"] == SUCCESS
-    assert "u2" not in router_module._PENDING_UPLOADS
+    assert "u2" not in sess.pending_uploads
     print("8. /upload/confirm 失败：任务放回、账本记 UNKNOWN，同 key 重试可成功 ✓")
+
+
+def test_pending_tasks_isolated_by_session():
+    """挂起任务按会话隔离：B 拿到 A 的 upload_id 来确认只会 404，A 的任务不受影响。"""
+    pending_result = ({
+        "messages": [{
+            "content": '```json\n{"sim_desc": "高度相似", "action": "覆盖旧文档入库", "reason": "同一篇"}\n```'
+        }]
+    }, "old.pdf", "new.pdf")
+    svc = FakeUploadService(upload_result=pending_result)
+    _use_fake(svc)
+
+    resp = router_module.upload(
+        UploadRequest(filename="new.pdf", content=CONTENT, session_id="iso-confirm-a"),
+        idempotency_key="iso-up-1",
+    )
+    upload_id = resp["upload_id"]
+    sess_a = get_session("iso-confirm-a")
+    sess_b = get_session("iso-confirm-b")
+    assert upload_id in sess_a.pending_uploads
+    assert sess_b.pending_uploads == {}
+
+    # 跨会话确认：B 用同一个 upload_id → 404，且不会动 A 的任务、不写库不删库
+    req_b = UploadConfirmRequest(upload_id=upload_id, action="overwrite", session_id="iso-confirm-b")
+    try:
+        router_module.upload_confirm(req_b, idempotency_key=None)
+        raise AssertionError("跨会话确认应返回 404")
+    except HTTPException as e:
+        assert e.status_code == 404
+    assert upload_id in sess_a.pending_uploads
+    assert svc.calls["save"] == 0 and svc.calls["delete"] == 0
+
+    # A 自己确认：正常消费任务
+    req_a = UploadConfirmRequest(upload_id=upload_id, action="overwrite", session_id="iso-confirm-a")
+    r = router_module.upload_confirm(req_a, idempotency_key=None)
+    assert r["status"] == "saved" and r["filename"] == "new.pdf"
+    assert upload_id not in sess_a.pending_uploads
+    print("9. 挂起任务按会话隔离：跨会话确认 404，本会话正常消费 ✓")
+
+
+def test_temp_pdf_cache_key_and_cancel_isolation():
+    assert temp_cache_key("c.pdf") == "c.pdf"
+    assert temp_cache_key("c.pdf", None) == "c.pdf"
+    assert temp_cache_key("c.pdf", "iso-cancel-a") == "iso-cancel-a:c.pdf"
+    assert temp_cache_key("c.pdf", "iso-cancel-a") != temp_cache_key("c.pdf", "iso-cancel-b")
+
+    svc = FakeUploadService()
+    _use_fake(svc)
+    sess = get_session("iso-cancel-a")
+    svc.temp_pdf["iso-cancel-a:c.pdf"] = {"filename": "c.pdf"}
+    svc.temp_pdf["iso-cancel-b:c.pdf"] = {"filename": "c.pdf"}
+    sess.pending_uploads["u9"] = {
+        "old_filename": "old.pdf",
+        "new_filename": "c.pdf",
+        "content": CONTENT,
+        "time": "2027-01-01",
+        "permission": "public",
+    }
+    req = UploadConfirmRequest(upload_id="u9", action="cancel", session_id="iso-cancel-a")
+    r = router_module.upload_confirm(req, idempotency_key=None)
+    assert r["status"] == "cancelled"
+    assert "iso-cancel-a:c.pdf" not in svc.temp_pdf      # 只清本会话的解析缓存
+    assert "iso-cancel-b:c.pdf" in svc.temp_pdf          # 别的会话同名文件不受影响
+    assert "u9" not in sess.pending_uploads
+    print("10. temp_pdf 缓存键按会话隔离，cancel 只清本会话那一份 ✓")
 
 
 def run():
@@ -379,6 +455,8 @@ def run():
     test_upload_pending_replay_same_upload_id(); passed += 1
     test_confirm_replay_after_success(); passed += 1
     test_confirm_failure_then_retry(); passed += 1
+    test_pending_tasks_isolated_by_session(); passed += 1
+    test_temp_pdf_cache_key_and_cancel_isolation(); passed += 1
     print("\n全部通过（%d 项）" % passed)
     print("临时目录：%s" % _TMPDIR)
 

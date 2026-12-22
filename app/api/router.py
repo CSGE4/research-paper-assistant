@@ -337,8 +337,9 @@ def search(req: SearchRequest):
 #   3) 撞到相似文档时把任务挂起，等 /upload/confirm 做决定
 #
 # 和 web.py 的一处差异：web.py 把 pending_task 存在 st.session_state；
-# 这里没有会话，挂起任务放在进程内存的 _PENDING_UPLOADS 里（重启即丢失，
-# 丢的只是待确认状态，不涉及任何已写入的数据）。
+# 这里挂在各会话自己的 session.pending_uploads 里（重启即丢失，丢的只是待确认
+# 状态，不涉及任何已写入的数据）。任务按 session_id 隔离，confirm 只能看到本会话
+# 的任务，别的会话拿到 upload_id 也确认不了。
 # ══════════════════════════════════════════════════════════════════
 @functools.lru_cache(maxsize=1)
 def _upload_service():
@@ -352,11 +353,10 @@ def _upload_service():
     return Knolege()
 
 
-# 挂起的相似文档任务：{upload_id: {...}}。
+# 挂起的相似文档任务挂在 session.pending_uploads 上：{upload_id: {...}}。
 # 上传和确认都要改库（删旧文档、写新文档），用一把锁串行化，避免两个请求
 # 同时入库把 md5.txt / embedding.json 写坏。只锁上传路径，不影响 /chat。
 _UPLOAD_LOCK = threading.Lock()
-_PENDING_UPLOADS = {}
 
 
 def _clean_idempotency_key(value):
@@ -513,7 +513,7 @@ def upload(
             # 形态三：命中相似文档，挂起等确认（还没有写库）
             raw_text = _agent_message_text(result)
             upload_id = uuid.uuid4().hex[:12]
-            _PENDING_UPLOADS[upload_id] = {
+            sess.pending_uploads[upload_id] = {
                 "old_filename": old_file_name,
                 "new_filename": new_file_name,
                 "content": content,
@@ -561,7 +561,8 @@ def upload_confirm(
     keep_both  两篇全部保留，直接入库。
     cancel     取消本次上传，什么都没写过，直接丢弃挂起任务。
 
-    失败时把任务放回挂起表，允许用户重试或改选。任务不存在返回 404。
+    失败时把任务放回本会话的挂起表，允许用户重试或改选。
+    任务不存在（或不属于本会话）返回 404。
 
     幂等：
       同 key 重复到达直接重放首次响应——任务已被消费也不会再报 404，也不会重复写库
@@ -577,13 +578,16 @@ def upload_confirm(
 
     def _do_confirm():
         with _UPLOAD_LOCK:
-            task = _PENDING_UPLOADS.pop(req.upload_id, None)
+            # 只在本会话的挂起表里找：别的会话即使拿到 upload_id 也只会得到 404
+            task = sess.pending_uploads.pop(req.upload_id, None)
             if task is None:
                 raise HTTPException(status_code=404, detail="待确认任务不存在或已失效，请重新上传该文件")
 
             service = _upload_service()
             if req.action == "cancel":
-                service.temp_pdf.pop(task["new_filename"], None)
+                # temp_pdf 按 session + 文件名存，取消时清的是本会话那一份
+                from app.rag.knolege import temp_cache_key
+                service.temp_pdf.pop(temp_cache_key(task["new_filename"], sess.session_id), None)
                 return {
                     "status": "cancelled",
                     "action": "cancel",
@@ -614,14 +618,14 @@ def upload_confirm(
                         idempotency_key="%s:delete_file" % key,
                     )
             except Exception as e:
-                _PENDING_UPLOADS[req.upload_id] = task
+                sess.pending_uploads[req.upload_id] = task
                 raise HTTPException(
                     status_code=502,
                     detail="入库失败：%s: %s" % (type(e).__name__, e),
                 )
 
             if saved is None:
-                _PENDING_UPLOADS[req.upload_id] = task
+                sess.pending_uploads[req.upload_id] = task
                 raise HTTPException(status_code=502, detail="待入库的解析结果已丢失，请重新上传这个文件")
 
             return {

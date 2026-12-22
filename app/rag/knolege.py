@@ -35,6 +35,15 @@ def normalize_permission(permission):
     return permission
 
 
+def temp_cache_key(filename, session_id=None):
+    """temp_pdf 的缓存键：带 session_id 时按会话隔离，避免两个会话上传同名文件
+    互相覆盖解析缓存；不带 session_id（Streamlit 等旧调用）沿用文件名本身。
+
+    写入和取出必须用同一个键：upload_str_pdf 存、real_save_pdf 取、router 取消时删。
+    """
+    return "%s:%s" % (session_id, filename) if session_id else filename
+
+
 def normalize_expiry(time=None, base_date=None):
     """过期日期统一存 ISO 格式；None 表示从基准日起保留 7 天。"""
     if time is None:
@@ -495,16 +504,19 @@ class Knolege:
         传了 session 和 idempotency_key 时，同一个 key 重复到达直接返回上次结果，
         不会重复解析、重复调 embedding / 模型，也不会重复写库；
         不传时行为和原来完全一致（每次照常执行）。
+        传了 session 时，temp_pdf 缓存按 session_id 隔离，不同会话上传同名文件互不覆盖。
         """
+        cache_key = temp_cache_key(filename, getattr(session, "session_id", None))
         return idem_run(
             session,
             idempotency_key,
             "upload_str_pdf",
             {"filename": filename, "time": time, "permission": permission},
-            lambda: self._upload_str_pdf(base64_str, filename, time=time, permission=permission),
+            lambda: self._upload_str_pdf(base64_str, filename, time=time, permission=permission,
+                                         cache_key=cache_key),
         )
 
-    def _upload_str_pdf(self,base64_str:str,filename:str,time=None,permission="public"):
+    def _upload_str_pdf(self,base64_str:str,filename:str,time=None,permission="public",cache_key=None):
         """上传入口：从 base64 到"决定这篇该怎么处理"，中间不做任何入库写入。
 
         返回值有三种形态，页面（web.py）按类型分支，这是本函数最容易被误读的地方：
@@ -532,8 +544,9 @@ class Knolege:
         # 一是下面查相似文档，二是入库后存进 embedding.json 作为这篇的指纹。
         page_embedding=self.embeddings.embed_documents(page_texts)
         #解析
-        # 先暂存，等确定要入库时再取用——避免用户点了"取消"却已经写了一半
-        self.temp_pdf[filename]={
+        # 先暂存，等确定要入库时再取用——避免用户点了"取消"却已经写了一半。
+        # 键带 session_id 前缀（见 temp_cache_key），不然两个会话传同名文件会互相覆盖。
+        self.temp_pdf[cache_key or filename]={
             "filename":filename,
             "md5":str_hashlib,
             "data":data,
@@ -593,16 +606,18 @@ class Knolege:
         同 key 重试直接返回上次结果；返回 (None, None, 文件名) 说明解析缓存和
         base64 都拿不到，属于失败，不记 SUCCESS，允许换同 key 重试。
         """
+        cache_key = temp_cache_key(filename, getattr(session, "session_id", None))
         return idem_run(
             session,
             idempotency_key,
             "real_save_pdf",
             {"filename": filename, "time": time, "permission": permission},
-            lambda: self._real_save_pdf(filename, base64_str, time=time, permission=permission),
+            lambda: self._real_save_pdf(filename, base64_str, time=time, permission=permission,
+                                        cache_key=cache_key),
             is_success=lambda result: result[0] is not None,
         )
 
-    def _real_save_pdf(self,filename:str,base64_str:str=None,time=None,permission="public"):#(在高相似度的情况下任然决定文档入库)
+    def _real_save_pdf(self,filename:str,base64_str:str=None,time=None,permission="public",cache_key=None):#(在高相似度的情况下任然决定文档入库)
         """用户已经决定"覆盖"或"都留"之后，才真正写库。
 
         优先用 temp_pdf 里那份解析结果，省一次解析和一次 embedding。
@@ -612,7 +627,7 @@ class Knolege:
         以前末尾直接 del，缓存一旦已经没了就抛 KeyError，用户点按钮当场崩，
         界面上留着一排按钮，看着像"点了没反应"，实际是已经把解析结果弄丢了。
         """
-        cache=self.temp_pdf.pop(filename,None)
+        cache=self.temp_pdf.pop(cache_key or filename,None)
         if cache is not None:
             data=cache["data"]
             filename=cache["filename"]
