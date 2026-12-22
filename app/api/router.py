@@ -43,11 +43,13 @@ import re
 import threading
 import uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import RedirectResponse, StreamingResponse
 
 from app.api.schemas import ChatRequest, SearchRequest, UploadConfirmRequest, UploadRequest
 from app.rag.search_budget import LIMIT_NOTICE, is_refusal
+# 会话与幂等账本：app.session 只依赖标准库，放顶层 import 没有启动成本
+from app.session import get_session, idem_run
 
 # 路由表本体。所有 @router.get / @router.post 都注册在这上面，
 # 最后由 fastapi_web.py 里的 app.include_router(router) 挂出去。
@@ -357,6 +359,18 @@ _UPLOAD_LOCK = threading.Lock()
 _PENDING_UPLOADS = {}
 
 
+def _clean_idempotency_key(value):
+    """把幂等键收拾干净。
+
+    FastAPI 请求里拿到的是 str 或 None；测试或脚本直接调用路由函数时，默认值是一个
+    Header 对象，这里按「没传」处理，避免把 Header 当成 key 去调 .strip()。
+    """
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value or None
+
+
 def _agent_message_text(result):
     """从 upload_str_pdf 返回的 agent 结果里取最后一条消息的文本。"""
     if isinstance(result, dict):
@@ -402,7 +416,17 @@ def _parse_agent_suggestion(text):
 
 
 @router.post("/upload", summary="上传 PDF 并入库")
-def upload(req: UploadRequest):
+def upload(
+    req: UploadRequest,
+    idempotency_key: str | None = Header(
+        default=None,
+        alias="Idempotency-Key",
+        description=(
+            "可选幂等键。同会话内同一个 key 重复到达会直接重放首次响应，不再重复入库；"
+            "不带时每次请求生成新 key（内容重复仍由 MD5 兜底）"
+        ),
+    ),
+):
     """上传一份 PDF：解析 → 查重 → 相似度判断 → 入库或挂起等待确认。
 
     返回 status 有三种：
@@ -413,6 +437,11 @@ def upload(req: UploadRequest):
 
     耗时较长（解析 + embedding + 切块 + 结构化抽取，可能数十秒），
     前端需要提示用户不要重复提交。出错返回 502，detail 带异常类型。
+
+    幂等：
+      带 Idempotency-Key（或同一会话内同 key）重试时，直接返回账本里上次的响应，
+      不重复解析、不重复调模型、不重复写库；首次失败（502 等）不缓存结果，可用同 key 重试。
+      不带 key 时每次生成新 key，只靠 MD5 查重兜底状态不重复。
     """
     filename = req.filename.replace("\\", "/").split("/")[-1].strip()
     if not filename:
@@ -434,63 +463,97 @@ def upload(req: UploadRequest):
     except (binascii.Error, ValueError):
         raise HTTPException(status_code=400, detail="content 不是合法的 base64 字符串")
 
-    with _UPLOAD_LOCK:
-        try:
-            result, old_file_name, new_file_name = _upload_service().upload_str_pdf(
-                content, filename=filename, time=expiry, permission=req.permission
-            )
-        except HTTPException:
-            raise
-        except Exception as e:
-            raise HTTPException(
-                status_code=502,
-                detail="入库失败：%s: %s" % (type(e).__name__, e),
-            )
+    # 会话隔离幂等账本；不传 session_id 时落到 default 会话（兼容老客户端）
+    sess = get_session(req.session_id)
+    # 不带 key 就每次生成新的：避免「删了再传同一篇」被误判成重放
+    key = _clean_idempotency_key(idempotency_key) or uuid.uuid4().hex
 
-        # 形态一：MD5 命中，完全重复
-        if result is False:
-            return {
-                "status": "duplicate",
-                "filename": filename,
-                "message": "该文件 MD5 已存在，内容完全重复，已跳过本次上传",
-            }
+    def _do_upload():
+        with _UPLOAD_LOCK:
+            try:
+                result, old_file_name, new_file_name = _upload_service().upload_str_pdf(
+                    content,
+                    filename=filename,
+                    time=expiry,
+                    permission=req.permission,
+                    # 业务层用同一个逻辑 key 的派生键记账：路由层负责重放完整响应，
+                    # 业务层负责即使被别处直接调用也不重复写入
+                    session=sess,
+                    idempotency_key="%s:upload_str_pdf" % key,
+                )
+            except HTTPException:
+                raise
+            except Exception as e:
+                raise HTTPException(
+                    status_code=502,
+                    detail="入库失败：%s: %s" % (type(e).__name__, e),
+                )
 
-        # 形态二：无相似文档，已经入库
-        if result is True:
-            return {
-                "status": "saved",
-                "filename": new_file_name,
-                "old_filename": None,
+            # 形态一：MD5 命中，完全重复
+            if result is False:
+                return {
+                    "status": "duplicate",
+                    "filename": filename,
+                    "session_id": sess.session_id,
+                    "message": "该文件 MD5 已存在，内容完全重复，已跳过本次上传",
+                }
+
+            # 形态二：无相似文档，已经入库
+            if result is True:
+                return {
+                    "status": "saved",
+                    "filename": new_file_name,
+                    "old_filename": None,
+                    "time": expiry,
+                    "permission": req.permission,
+                    "session_id": sess.session_id,
+                    "message": "文档入库完成，无相似文档",
+                }
+
+            # 形态三：命中相似文档，挂起等确认（还没有写库）
+            raw_text = _agent_message_text(result)
+            upload_id = uuid.uuid4().hex[:12]
+            _PENDING_UPLOADS[upload_id] = {
+                "old_filename": old_file_name,
+                "new_filename": new_file_name,
+                "content": content,
                 "time": expiry,
                 "permission": req.permission,
-                "message": "文档入库完成，无相似文档",
+            }
+            return {
+                "status": "pending",
+                "upload_id": upload_id,
+                "old_filename": old_file_name,
+                "new_filename": new_file_name,
+                "time": expiry,
+                "permission": req.permission,
+                "session_id": sess.session_id,
+                "suggestion": _parse_agent_suggestion(raw_text),
+                "suggestion_raw": raw_text[:1000],
+                "message": "检测到相似文档，等待确认后再入库",
             }
 
-        # 形态三：命中相似文档，挂起等确认（还没有写库）
-        raw_text = _agent_message_text(result)
-        upload_id = uuid.uuid4().hex[:12]
-        _PENDING_UPLOADS[upload_id] = {
-            "old_filename": old_file_name,
-            "new_filename": new_file_name,
-            "content": content,
-            "time": expiry,
-            "permission": req.permission,
-        }
-        return {
-            "status": "pending",
-            "upload_id": upload_id,
-            "old_filename": old_file_name,
-            "new_filename": new_file_name,
-            "time": expiry,
-            "permission": req.permission,
-            "suggestion": _parse_agent_suggestion(raw_text),
-            "suggestion_raw": raw_text[:1000],
-            "message": "检测到相似文档，等待确认后再入库",
-        }
+    return idem_run(
+        sess,
+        key,
+        "upload",
+        {"filename": filename, "time": expiry, "permission": req.permission},
+        _do_upload,
+    )
 
 
 @router.post("/upload/confirm", summary="确认相似文档的处理方式")
-def upload_confirm(req: UploadConfirmRequest):
+def upload_confirm(
+    req: UploadConfirmRequest,
+    idempotency_key: str | None = Header(
+        default=None,
+        alias="Idempotency-Key",
+        description=(
+            "可选幂等键。不传时默认用 confirm:{upload_id}:{action} 作为确定性 key，"
+            "同一确认的重复点击 / 超时重试会重放首次响应"
+        ),
+    ),
+):
     """对挂起任务做决定：
 
     overwrite  覆盖旧文档入库。同名必须「先删旧再写新」（块数可能变少，
@@ -499,48 +562,85 @@ def upload_confirm(req: UploadConfirmRequest):
     cancel     取消本次上传，什么都没写过，直接丢弃挂起任务。
 
     失败时把任务放回挂起表，允许用户重试或改选。任务不存在返回 404。
+
+    幂等：
+      同 key 重复到达直接重放首次响应——任务已被消费也不会再报 404，也不会重复写库
+      或重复删旧文档；失败时任务放回挂起表，账本记 UNKNOWN，可用同 key 重试，
+      其中已成功的子步骤（如已写入的新文档）由业务层账本直接重放，不会重做。
     """
-    with _UPLOAD_LOCK:
-        task = _PENDING_UPLOADS.pop(req.upload_id, None)
-        if task is None:
-            raise HTTPException(status_code=404, detail="待确认任务不存在或已失效，请重新上传该文件")
+    sess = get_session(req.session_id)
+    # 没带 key 时用 upload_id + action 兜底：一次确认只对应一个 upload_id，
+    # 重复点击 / 超时重试自然命中同一条记录；换个 action 是不同的逻辑决定。
+    key = _clean_idempotency_key(idempotency_key) or (
+        "confirm:%s:%s" % (req.upload_id, req.action)
+    )
 
-        service = _upload_service()
-        if req.action == "cancel":
-            service.temp_pdf.pop(task["new_filename"], None)
-            return {"status": "cancelled", "action": "cancel", "message": "已取消，本次文件不会入库"}
+    def _do_confirm():
+        with _UPLOAD_LOCK:
+            task = _PENDING_UPLOADS.pop(req.upload_id, None)
+            if task is None:
+                raise HTTPException(status_code=404, detail="待确认任务不存在或已失效，请重新上传该文件")
 
-        same_name = task["old_filename"] == task["new_filename"]
-        try:
-            if req.action == "overwrite" and same_name:
-                service.delete_file(task["old_filename"])
-            saved, _, saved_name = service.real_save_pdf(
-                task["new_filename"],
-                task["content"],
-                time=task.get("time"),
-                permission=task.get("permission", "public"),
-            )
-            if saved is not None and req.action == "overwrite" and not same_name:
-                service.delete_file(task["old_filename"])
-        except Exception as e:
-            _PENDING_UPLOADS[req.upload_id] = task
-            raise HTTPException(
-                status_code=502,
-                detail="入库失败：%s: %s" % (type(e).__name__, e),
-            )
+            service = _upload_service()
+            if req.action == "cancel":
+                service.temp_pdf.pop(task["new_filename"], None)
+                return {
+                    "status": "cancelled",
+                    "action": "cancel",
+                    "session_id": sess.session_id,
+                    "message": "已取消，本次文件不会入库",
+                }
 
-        if saved is None:
-            _PENDING_UPLOADS[req.upload_id] = task
-            raise HTTPException(status_code=502, detail="待入库的解析结果已丢失，请重新上传这个文件")
+            same_name = task["old_filename"] == task["new_filename"]
+            try:
+                if req.action == "overwrite" and same_name:
+                    service.delete_file(
+                        task["old_filename"],
+                        session=sess,
+                        idempotency_key="%s:delete_file" % key,
+                    )
+                saved, _, saved_name = service.real_save_pdf(
+                    task["new_filename"],
+                    task["content"],
+                    time=task.get("time"),
+                    permission=task.get("permission", "public"),
+                    session=sess,
+                    idempotency_key="%s:real_save_pdf" % key,
+                )
+                if saved is not None and req.action == "overwrite" and not same_name:
+                    service.delete_file(
+                        task["old_filename"],
+                        session=sess,
+                        idempotency_key="%s:delete_file" % key,
+                    )
+            except Exception as e:
+                _PENDING_UPLOADS[req.upload_id] = task
+                raise HTTPException(
+                    status_code=502,
+                    detail="入库失败：%s: %s" % (type(e).__name__, e),
+                )
 
-        return {
-            "status": "saved",
-            "action": req.action,
-            "filename": saved_name,
-            "removed_old": task["old_filename"] if req.action == "overwrite" else None,
-            "message": "操作完成：已覆盖旧文档，新文档入库成功" if req.action == "overwrite"
-                       else "操作完成：新旧文档全部入库",
-        }
+            if saved is None:
+                _PENDING_UPLOADS[req.upload_id] = task
+                raise HTTPException(status_code=502, detail="待入库的解析结果已丢失，请重新上传这个文件")
+
+            return {
+                "status": "saved",
+                "action": req.action,
+                "filename": saved_name,
+                "removed_old": task["old_filename"] if req.action == "overwrite" else None,
+                "session_id": sess.session_id,
+                "message": "操作完成：已覆盖旧文档，新文档入库成功" if req.action == "overwrite"
+                           else "操作完成：新旧文档全部入库",
+            }
+
+    return idem_run(
+        sess,
+        key,
+        "upload_confirm",
+        {"upload_id": req.upload_id, "action": req.action},
+        _do_confirm,
+    )
 
 
 @router.post("/chat", summary="问一句，等完整回答")

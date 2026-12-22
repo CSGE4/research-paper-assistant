@@ -760,6 +760,7 @@
   const LS_BASE_KEY = 'lit_console_api_base';
   const state = {
     apiBase: resolveDefaultBase(),
+    sessionId: null,
     threadId: null,
     chatting: false,
     abortCtrl: null,
@@ -767,6 +768,12 @@
     docsLoaded: false,
     tab: 'chat',
   };
+
+  /* 幂等键 / 会话 id 用的随机 id */
+  function genId() {
+    if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+    return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  }
 
   function resolveDefaultBase() {
     let saved = null;
@@ -817,7 +824,7 @@
 
   async function api(path, options) {
     const opt = options || {};
-    const opts = { method: opt.method || 'GET', headers: {}, signal: opt.signal };
+    const opts = { method: opt.method || 'GET', headers: Object.assign({}, opt.headers || {}), signal: opt.signal };
     if (opt.body !== undefined) {
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(opt.body);
@@ -1295,7 +1302,7 @@
   $('#searchForm').addEventListener('submit', handleSearch);
 
   /* ───────────── 文档入库 ───────────── */
-  const uploadState = { file: null, busy: false, pending: null, timer: null, startedAt: 0 };
+  const uploadState = { file: null, busy: false, pending: null, timer: null, startedAt: 0, idemKey: null };
 
   function fmtSize(bytes) {
     if (bytes < 1024) return bytes + ' B';
@@ -1326,6 +1333,7 @@
     }
     uploadState.file = file;
     uploadState.pending = null;
+    uploadState.idemKey = null;
     $('#dzTitle').textContent = file.name;
     $('#dzSub').textContent = fmtSize(file.size) + ' · 点击可重新选择';
     $('#dropzone').classList.add('has-file');
@@ -1337,6 +1345,7 @@
     if (uploadState.busy) return;
     uploadState.file = null;
     uploadState.pending = null;
+    uploadState.idemKey = null;
     $('#fileInput').value = '';
     $('#dzTitle').textContent = '点击选择 PDF 文件，或拖拽到此处';
     $('#dzSub').textContent = '仅支持 .pdf，单次一个文件';
@@ -1455,9 +1464,17 @@
       const content = await readFileAsBase64(file);
       const body = { filename: file.name, content: content, permission: permission };
       if (time !== null) body.time = time;
-      const data = await api('/upload', { method: 'POST', body: body });
+      body.session_id = state.sessionId || (state.sessionId = genId());
+      // 同一次上传失败重试复用同一个幂等键：成功后服务端会重放首次响应而不是重新入库
+      if (!uploadState.idemKey) uploadState.idemKey = genId();
+      const data = await api('/upload', {
+        method: 'POST',
+        body: body,
+        headers: { 'Idempotency-Key': uploadState.idemKey },
+      });
       stopUploadTimer();
       const cost = fmtDuration(performance.now() - uploadState.startedAt);
+      uploadState.idemKey = null;
 
       if (data.status === 'saved') {
         renderSaved(data, cost);
@@ -1498,9 +1515,12 @@
       }
     }
     try {
+      const confirmBody = { upload_id: pending.upload_id, action: action };
+      const confirmSession = pending.session_id || state.sessionId;
+      if (confirmSession) confirmBody.session_id = confirmSession;
       const data = await api('/upload/confirm', {
         method: 'POST',
-        body: { upload_id: pending.upload_id, action: action },
+        body: confirmBody,
       });
       uploadState.pending = null;
       if (data.status === 'cancelled') {

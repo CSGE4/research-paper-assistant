@@ -128,6 +128,13 @@ class UploadRequest(RequestBase):
         None,
         description="过期时间：YYYY-MM-DD 或字符串「永久」；不传则按今天起默认保留 7 天",
     )
+    session_id: str | None = Field(
+        None,
+        description=(
+            "会话 id，用于把幂等账本按会话隔离。"
+            "不传时落到服务端默认会话；响应会回传实际使用的 session_id"
+        ),
+    )
 
 
 class UploadConfirmRequest(RequestBase):
@@ -136,6 +143,13 @@ class UploadConfirmRequest(RequestBase):
     upload_id: str = Field(..., min_length=1, description="POST /upload 返回的待确认任务 id")
     action: Literal["overwrite", "keep_both", "cancel"] = Field(
         ..., description="overwrite 覆盖旧文档 / keep_both 两篇都保留 / cancel 取消本次上传"
+    )
+    session_id: str | None = Field(
+        None,
+        description=(
+            "会话 id，必须与 POST /upload 返回的 session_id 一致；"
+            "不传时落到服务端默认会话，脚本调用通常不需要传"
+        ),
     )
 
 

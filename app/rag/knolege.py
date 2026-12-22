@@ -19,6 +19,9 @@ from langchain_community.embeddings import DashScopeEmbeddings
 from app.rag.lang import chunk_language
 from app.core.settings import setting
 from app.core.raglogging import log
+# 幂等账本：三个写方法（增加 / 修改 / 删除）在传入 session + idempotency_key 时
+# 走同一个入口 idem_run，同一个 key 重试不会重复写库。
+from app.session import idem_run
 
 PERMISSION_CHOICES = {"public", "member", "internal"}
 DEFAULT_RETENTION_DAYS = 7
@@ -197,6 +200,17 @@ class Knolege:
             }
             for idx in range(len(new_texts))
         ]
+        # 幂等加固：同一个文件名再次写入（覆盖 / 失败重试 / 重传）时，先剔除它在
+        # BM25 里的旧块，再追加新块。否则同一篇的块会重复追加进语料，命中时同一段
+        # 文本出现两次。两份列表必须同时按同一个条件过滤，否则页码会错位。
+        kept_corpus = []
+        kept_source = []
+        for token, src in zip(Knolege.bm25_corpus, Knolege.bm25_chunk_source):
+            if src.get("source") != filename:
+                kept_corpus.append(token)
+                kept_source.append(src)
+        Knolege.bm25_corpus = kept_corpus
+        Knolege.bm25_chunk_source = kept_source
         Knolege.bm25_chunk_source.extend(new_meta)
         Knolege.bm25_corpus.extend(new_tokens)
         Knolege.bm25 = BM25Okapi(Knolege.bm25_corpus)
@@ -464,14 +478,33 @@ class Knolege:
         # 所有"这篇已经入库了"的登记放到最后，中途任何一步失败，库里都不会留下半条记录。
         # 否则会出现 md5.txt 拦不住重传、embedding.json 却认得"自己"的幽灵记录，
         # 重传时被误判成"和另一篇文档相似"，然后去读一个没写成的摘要文件。
-        save_md5(str_hashlib,filename)
+        # 幂等加固：同一文件名重写时先删掉它在 md5.txt 里的旧登记行，再写新行，
+        # 避免失败重试 / 同篇重写把同一条记录追加两遍。
+        remove_md5_by_filename(filename)
+        save_md5(str_hashlib, filename)
         self.embeddings_dict[filename] = page_embedding
         self._save_embedding_store()
         # 库里多了一篇，块语言表作废，下次查询时重算。
         # 直接改类属性：别的实例（检索用的那个单例）下一问就会跟着重算。
         Knolege._lang_cache = None
         return True, None, filename  # (入库是否成功，旧的文件名，新的文件名)
-    def upload_str_pdf(self,base64_str:str,filename:str,time=None,permission="public"):
+    def upload_str_pdf(self,base64_str:str,filename:str,time=None,permission="public",
+                       session=None,idempotency_key=None):
+        """上传入口（对外）：带幂等保护地执行 _upload_str_pdf。
+
+        传了 session 和 idempotency_key 时，同一个 key 重复到达直接返回上次结果，
+        不会重复解析、重复调 embedding / 模型，也不会重复写库；
+        不传时行为和原来完全一致（每次照常执行）。
+        """
+        return idem_run(
+            session,
+            idempotency_key,
+            "upload_str_pdf",
+            {"filename": filename, "time": time, "permission": permission},
+            lambda: self._upload_str_pdf(base64_str, filename, time=time, permission=permission),
+        )
+
+    def _upload_str_pdf(self,base64_str:str,filename:str,time=None,permission="public"):
         """上传入口：从 base64 到"决定这篇该怎么处理"，中间不做任何入库写入。
 
         返回值有三种形态，页面（web.py）按类型分支，这是本函数最容易被误读的地方：
@@ -553,7 +586,23 @@ class Knolege:
             filename,data,page_embedding,str_hashlib,time=time,permission=permission)
         return result,old_file_name,new_file_name#(入库是否成功，旧的文件名，新的文件名)
 
-    def real_save_pdf(self,filename:str,base64_str:str=None,time=None,permission="public"):#(在高相似度的情况下任然决定文档入库)
+    def real_save_pdf(self,filename:str,base64_str:str=None,time=None,permission="public",
+                      session=None,idempotency_key=None):
+        """写入入口（对外）：带幂等保护地执行 _real_save_pdf。
+
+        同 key 重试直接返回上次结果；返回 (None, None, 文件名) 说明解析缓存和
+        base64 都拿不到，属于失败，不记 SUCCESS，允许换同 key 重试。
+        """
+        return idem_run(
+            session,
+            idempotency_key,
+            "real_save_pdf",
+            {"filename": filename, "time": time, "permission": permission},
+            lambda: self._real_save_pdf(filename, base64_str, time=time, permission=permission),
+            is_success=lambda result: result[0] is not None,
+        )
+
+    def _real_save_pdf(self,filename:str,base64_str:str=None,time=None,permission="public"):#(在高相似度的情况下任然决定文档入库)
         """用户已经决定"覆盖"或"都留"之后，才真正写库。
 
         优先用 temp_pdf 里那份解析结果，省一次解析和一次 embedding。
@@ -584,7 +633,21 @@ class Knolege:
         return self._save_to_all_db(
             filename,data,file_embedding,md5_str,time=time,permission=permission)
 
-    def delete_file(self,filename:str):
+    def delete_file(self,filename:str,session=None,idempotency_key=None):
+        """删除入口（对外）：带幂等保护地执行 _delete_file。
+
+        删除本身状态上天然幂等（重复删无副作用），传了 session + key 时还会
+        让同 key 重试拿到与首次一致的返回值。
+        """
+        return idem_run(
+            session,
+            idempotency_key,
+            "delete_file",
+            {"filename": filename},
+            lambda: self._delete_file(filename),
+        )
+
+    def _delete_file(self,filename:str):
         """删除embedding文件，summary文件，向量数据库，bm25模型,md5文件中的所属内容"""
         # 六处存储必须一起删，漏一处就会产生"删不掉的幽灵"：
         # 比如只删了 Chroma 没删 md5.txt，用户再传同一篇会被 md5 拦下，
