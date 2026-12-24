@@ -3,8 +3,9 @@
 paper_extractor.py —— 从向量数据库的切块中提取文档结构化信息。
 
 数据来源说明（与 knolege.py 保持一致）：
-    入库时每一页 PDF 由 pymupdf4llm 转成 markdown，再用 SemanticChunker/
-    RecursiveCharacterTextSplitter 切块，metadata 固定为：
+    入库时每一页 PDF 先由 app/extract/doc_parser.py 转成 markdown（默认 TextIn
+    xParse，失败自动回退 pymupdf4llm；表格可能是 HTML <table> 或 markdown 管道表），
+    再用 SemanticChunker / RecursiveCharacterTextSplitter 切块，metadata 固定为：
         {"source": 文件名, "create_time": ..., "page_number": 页码}
     id 形如 "文件名_p页码_页内块序号"。
 
@@ -23,6 +24,7 @@ import datetime
 import json
 import os
 import re
+from html.parser import HTMLParser
 
 from app import config
 
@@ -76,6 +78,13 @@ _AUTHOR_SPLIT = re.compile(r"[,，;；、]|\s+and\s+|\s*&\s*")
 _AUTHOR_BLOCKED = re.compile(
     r"大学|学院|学校|研究院|研究所|实验室|课题组|有限公司|通信作者|通讯作者|"
     r"博士|教授|硕士|导师|@|http|www\.|\d", re.I)
+# 标题页的元信息标签（TextIn 会把「项目名称 / 代码仓库 / 在线演示」这类导航词
+# 放进标题后的前几行）。中文名只校验 2~4 个汉字，不拦这些词就会整词被当成作者。
+_AUTHOR_META = re.compile(
+    r"项目|名称|仓库|演示|文档|版本|说明|目录|链接|地址|来源|日期|时间|摘要|"
+    r"关键|参考|作者|单位|机构|学院|大学|公司|技术|报告|论文|标题|版权|邮箱|"
+    r"更新|创建|简介|概述|介绍|示例|安装|使用|配置|功能|特性|环境|依赖|"
+    r"运行|测试|部署|接口|参数|返回|注意|贡献|致谢|引用|附录")
 _CN_NAME = re.compile(r"^[\u4e00-\u9fa5]{2,4}$")
 # 英文人名要用 Unicode 感知的写法：Łukasz / Çağlar / Gülçehre 这类名字
 # 用 [A-Z] 开头会把它们全部漏掉。
@@ -98,6 +107,8 @@ _CAPTION_FIGURE = re.compile(
     r"\s*[:：.、]?\s*(.*)$")
 
 _MD_TABLE_SEP = re.compile(r"^\s*\|?[\s:\-|]+\|[\s:\-|]+$")
+# TextIn（table_view=html）与不少 PDF 解析器把表格输出成 <table>...</table>
+_HTML_TABLE = re.compile(r"<table\b[^>]*>.*?</table\s*>", re.I | re.S)
 _FORMULA_INLINE = re.compile(r"\$([^$\n]{2,400})\$")
 _FORMULA_BLOCK = re.compile(r"\$\$(.+?)\$\$|\\\[(.+?)\\\]", re.S)
 
@@ -105,7 +116,7 @@ _REF_ENTRY = re.compile(
     r"^\s*(?:\[\d{1,3}\]|〔\d{1,3}〕|\d{1,3}[.、])\s*\S")
 # 章节编号（1. / 2.1）不能被当成参考文献条目
 _SUBSECTION_NUM = re.compile(r"^\s*\d{1,2}(?:\.\d{1,2}){1,2}[.、]?\s")
-# markdown 列表符号：pymupdf4llm 常把文献写成 "- [1] xxx"
+# markdown 列表符号：pymupdf4llm / TextIn 常把文献写成 "- [1] xxx"
 _LIST_MARK = re.compile(r"^\s*[-*+]\s+")
 _REF_CITATION = re.compile(r"\[\d{1,3}(?:\s*[-–,，]\s*\d{1,3})*\]")
 
@@ -120,7 +131,7 @@ _BR_TAG = re.compile(r"<br\s*/?>\s*", re.I)
 
 
 def _clean_html_comments(s):
-    """去掉 pymupdf4llm 的版式注释（<!-- ... -->），但保留同一行的正文/OCR 文字。"""
+    """去掉解析器的版式注释（pymupdf4llm 的 <!-- ... -->），但保留同一行的正文/OCR 文字。"""
     return _HTML_COMMENT.sub("", s or "").strip()
 
 
@@ -157,6 +168,55 @@ def _split_row(row):
     if row.endswith("|"):
         row = row[:-1]
     return [_clean_cell(c) for c in row.split("|")]
+
+
+class _HTMLTableParser(HTMLParser):
+    """把 <table> 解析成 rows（每行是单元格文本列表），只收 td/th。"""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows = []
+        self._row = None
+        self._cell = None
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if tag == "tr":
+            self._row = []
+        elif tag in ("td", "th"):
+            if self._row is None:
+                self._row = []
+            self._cell = []
+        elif tag == "br" and self._cell is not None:
+            self._cell.append(" ")
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag in ("td", "th") and self._cell is not None:
+            text = re.sub(r"\s+", " ", "".join(self._cell)).strip()
+            if self._row is None:
+                self._row = []
+            self._row.append(text)
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            if any(c for c in self._row):
+                self.rows.append(self._row)
+            self._row = None
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell.append(data)
+
+
+def _parse_html_table(html):
+    """<table> -> 二维列表；解析失败返回 []（不让一张坏表影响整篇抽取）。"""
+    parser = _HTMLTableParser()
+    try:
+        parser.feed(html or "")
+        parser.close()
+    except Exception:
+        return []
+    return parser.rows
 
 
 def _cap_math(s, limit=400):
@@ -727,7 +787,7 @@ class DocumentParser:
         page1 = pages.get(min(pages)) if pages else None
         first_page = _lines(page1 if page1 is not None else text)
 
-        # 1) 优先第一页的大标题（论文大标题常被 pymupdf4llm 输出成 "# 标题"）
+        # 1) 优先第一页的大标题（论文大标题常被解析器输出成 "# 标题"）
         #    一级二级都算：有的论文（Scaling Laws）大标题是 "## 标题"，
         #    只认 "#" 的话会滑到下一行的加粗作者上。
         for ln in first_page:
@@ -903,6 +963,8 @@ class DocumentParser:
             t = _strip_md(b)                       # 去掉 <sup>/<sub> 等
             if not t:
                 continue                           # 空片段（如 <sup>_∗_</sup>）跳过
+            if _AUTHOR_BLOCKED.search(t) or _AUTHOR_META.search(t):
+                continue                           # 机构 / 标题页元信息标签，不是人名
             if _EN_NAME.match(t) or _CN_NAME.match(t):
                 names.append(t)
                 continue
@@ -945,7 +1007,7 @@ class DocumentParser:
         names = []
         for p in parts:
             p = p.strip()
-            if not p or len(p) > 30 or _AUTHOR_BLOCKED.search(p):
+            if not p or len(p) > 30 or _AUTHOR_BLOCKED.search(p) or _AUTHOR_META.search(p):
                 continue
             if _CN_NAME.match(p) or _EN_NAME.match(p):
                 names.append(p)
@@ -1034,7 +1096,7 @@ class DocumentParser:
         #如果还没有就全文正则匹配
         if not items:
             # 没有参考文献小节时，在全文里找 [1] [2] ... 条目。
-            # 注意要支持列表符号，否则 pymupdf4llm 的 "- [1] xxx" 一条都匹配不上。
+            # 注意要支持列表符号，否则 pymupdf4llm / TextIn 的 "- [1] xxx" 一条都匹配不上。
             cand = []
             for l in _lines(text):
                 s = _strip_md(l)
@@ -1109,12 +1171,42 @@ class DocumentParser:
 
     # ---- 表格 ----
     def _tables(self, text, sections):
+        """解析表格，按来源分三种 type：
+          - html：TextIn（table_view=html）输出的 <table>...</table>，用标准库 HTMLParser 取行；
+          - markdown：pymupdf4llm / legacy 输出的管道表（| a | b |）；
+          - caption_only：只有题注没有表格体（扫描件 / 图片表）兜底。
+        HTML 表会先把占用的行号记进 used，管道表分支跳过这些行，避免同一张表被算两次；
+        题注通过 _caption_near 查找并标记 used，后续不会再生成重复的 caption_only。
+        """
         tables = []
-        lines = _lines(text)
+        raw = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+        lines = _lines(raw)
         used = set()
+        # 0) HTML 表格（TextIn table_view=html 的输出全是 <table>，旧逻辑只认管道表）
+        for m in _HTML_TABLE.finditer(raw):
+            rows = [r for r in _parse_html_table(m.group(0)) if any(c for c in r)]
+            if not rows:
+                continue
+            start = raw.count("\n", 0, m.start())
+            end = raw.count("\n", 0, m.end())
+            caption, cap_number = self._caption_near(lines, start, used, "table")
+            tables.append({
+                "type": "html",
+                "caption": caption,
+                "number": cap_number,
+                "page": None,
+                "n_rows": len(rows),
+                "n_cols": max(len(r) for r in rows),
+                "header": rows[0],
+                "rows": rows,
+            })
+            used.update(range(start, end + 1))
         # 1) markdown 管道表
         i = 0
         while i < len(lines):
+            if i in used:
+                i += 1
+                continue
             if "|" in lines[i] and i + 1 < len(lines) and _MD_TABLE_SEP.match(lines[i + 1]):
                 start = i
                 rows = [_split_row(lines[i])]
@@ -1173,7 +1265,7 @@ class DocumentParser:
                     "alt": alt or None,
                 })
                 used.add(i)
-        # 图片文字块（pymupdf4llm 的 OCR 图片层，扫描件的主要文字来源）
+        # 图片文字块（pymupdf4llm 的 OCR 图片层 / TextIn 的 Image 图内 OCR 文字，扫描件的主要文字来源）
         for m in _PICTURE_TEXT_LOOSE.finditer(text):
             body = (m.group(1) or "").strip()
             if body:
@@ -1231,8 +1323,18 @@ class DocumentParser:
 
     # ---- 公式 ----
     def _formulas(self, text):
+        """解析公式，返回 display / inline / reference / numbered_line 四类。
+
+        先记录 $$...$$ / \\[...\\] 块级公式，再用等长空格遮住它们去扫行内 $...$，
+        否则 $$E=mc^2$$ 会被行内正则从第二个 $ 再匹配一次，同一条公式算成两条。
+        最后按 (type, value) 去重，保留首次出现。
+        """
         formulas = []
         clean = _PAGE_TAG.sub("", text)
+        # 先遮住块级公式再扫行内：否则 $$E=mc^2$$ 会被行内正则从第二个 $ 再匹配一次
+        # （$E=mc^2$），同一条公式被算成 display + inline 两条。
+        # 用空格等长遮住、保留换行，后面的 line_no / 上下文行号才不会错位。
+        masked = _FORMULA_BLOCK.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), clean)
         # 1) $$...$$ / \[...\]
         for m in _FORMULA_BLOCK.finditer(clean):
             body = (m.group(1) or m.group(2) or "").strip()
@@ -1241,8 +1343,8 @@ class DocumentParser:
             formulas.append({"type": "display", "value": _cap_math(body),
                              "number": self._formula_number(clean, m.end()),
                              "origin": "block"})
-        # 2) 行内 $...$（排除纯变量）
-        for i, ln in enumerate(_lines(clean)):
+        # 2) 行内 $...$（排除纯变量；块级公式已被遮掉）
+        for i, ln in enumerate(_lines(masked)):
             for m in _FORMULA_INLINE.finditer(ln):
                 body = m.group(1).strip()
                 if not self._looks_like_formula(body):
@@ -1251,7 +1353,7 @@ class DocumentParser:
                                  "number": self._formula_number(clean, 0, line_no=i),
                                  "origin": "inline", "line": _strip_md(ln)[:200]})
         # 3) 编号写在公式之前的写法：'如下式(1)所示'（只取紧邻公式的短行或块级公式前一行）
-        lines_all = _lines(clean)
+        lines_all = _lines(masked)
         for i, ln in enumerate(lines_all):
             t = _strip_md(ln)
             if len(t) > 200:
@@ -1263,7 +1365,7 @@ class DocumentParser:
                                      "number": m.group(1), "origin": "pre_numbered",
                                      "line": t[:200]})
         # 4) 右侧编号行兜底（如 "E = mc^2    (3)"）
-        for i, ln in enumerate(_lines(clean)):
+        for i, ln in enumerate(_lines(masked)):
             t = _strip_md(ln)
             m = re.match(r"^(.*?)\s*(?:\(\s*(\d{1,3})\s*\)|式\s*\(?\s*(\d{1,3})\s*\)?)\s*$", t)
             if not m:
@@ -1504,7 +1606,7 @@ class PaperExtractor:
 # ---- 入库阶段（完整分页内容，无需从切块反推） ----
 
 def extract_from_pages(data, filename, parser=None):
-    """入库时直接用 pymupdf4llm 的分页结果提取结构化信息。
+    """入库时直接用解析器的按页结果（doc_parser.parse_pdf_base64：默认 TextIn，失败回退 pymupdf4llm）提取结构化信息。
 
     data 就是 knolege._parse_pdf_base64() 返回的
         [{"text": ..., "metadata": {"page_number": N}}, ...]

@@ -409,15 +409,12 @@ class Knolege:
     def _parse_pdf_base64(self, base64_str: str):
         """私有方法：只做pdf解析，返回data，只写这一处解析逻辑
 
-        page_chunks=True 是关键：它让结果变成"每页一个 dict"，而不是整篇拼成一个字符串。
-        只有这样后面才能知道每个块属于第几页，页码锚定（回答必须标页码）才有数据可依。
+        实际解析在 app.extract.doc_parser：默认先走 TextIn xParse（能读图片/扫描件），
+        失败自动回退 pymupdf4llm；.env 里 DOC_PARSER=legacy 可强制只走旧解析。
+        返回结构不变：[{"text": 该页 markdown, "metadata": {"page_number": 页码}}, ...]
         """
-        a = base64.b64decode(base64_str.encode("utf-8"))
-        # 直接从内存里的字节流打开，不落临时文件——Streamlit Cloud 的临时目录不保证可写
-        file_pdf_doc = pymupdf.open("pdf", a)
-        data: list[dict] = pymupdf4llm.to_markdown(file_pdf_doc, page_chunks=True)
-        file_pdf_doc.close()
-        return data
+        from app.extract.doc_parser import parse_pdf_base64
+        return parse_pdf_base64(base64_str)
 
     def chunk_lang_table(self):
         """每个块的语言标签：{块id: "中文"/"英文"/None}，全进程缓存一份。
@@ -467,11 +464,24 @@ class Knolege:
                     "language":chunk_language(chunk)
                 })
                 # id 用"文件名_第几页_第几块"拼出来，是【确定性】的。
-                # 好处：同一篇重传时 add_texts 会覆盖同名 id，而不是插进第二份；
-                # 代价：如果重传后切出的块数变少，多出来的旧 id 不会被删掉，会残留。
-                #      这时要靠 delete_file 先删干净再入库。
+                # 好处：同一篇重传时 add_texts（底层 upsert）会覆盖同名 id，而不是插进第二份；
+                # 代价：如果重传后切出的块数变少，多出来的旧 id 不会被覆盖，会连同旧的
+                #       time / permission 一起残留。下面写入成功后按 source 做差集清理兜底。
                 ids.append(f"{filename}_p{data_no}_{chunk_idx}")
+        # 同名旧块清理：块 id 是确定性的，而 add_texts 底层是 upsert，只会覆盖 id 相同的块。
+        # 新旧切块结果不同时（页数变少 / 某页块数变少），多出来的旧 id 不会被覆盖。
+        # 两种情况都会走到这里且调用方未必先删过新文件名：
+        #   ① overwrite 时 old_filename != new_filename（库里本来就有同名文档，
+        #      这次又撞上另一篇相似文档，只删了 old_filename）；
+        #   ② 同名直接重传（相似度检查跳过自己，不经确认直接入库）。
+        # 所以在写入前记下该 source 已有的 id，写入成功后只删「旧 id - 新 id」的差集；
+        # 不在写入前全删，是为了新写失败时旧文档还在。
+        existing = self.chroma.get(where={"source": filename}, include=["metadatas"])
+        old_ids = set(existing.get("ids") or [])
         self.chroma.add_texts(all_chunks, metadata_list, ids)
+        stale_ids = sorted(old_ids - set(ids))
+        if stale_ids:
+            self.chroma.delete(ids=stale_ids)
         # 对新入库的文档进行摘要，取前1200个字符为摘要
         summary = self.simple_extract_summary(data[0]["text"])
         # 将摘要增加近self.summary_dict中

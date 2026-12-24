@@ -43,3 +43,5 @@ uvicorn==0.49.0
 python-dotenv==1.2.2
 pandas==3.0.2
 openai==2.43.0
+# TextIn xParse 解析请求用（openai 本身也依赖它，显式钉住版本）
+httpx==0.29.0

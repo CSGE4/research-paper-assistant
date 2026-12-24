@@ -166,6 +166,22 @@ class extractsetting(envsetting):
     enabled: bool = Field(True, alias="MODEL_EXTRACT_ENABLED")
     models: str = Field("", alias="MODEL_EXTRACT_MODELS")
 
+    # PDF 解析器（app/extract/doc_parser.py）：
+    # textin = 先走 TextIn xParse，失败回退 pymupdf4llm；legacy = 只用旧的 pymupdf4llm。
+    # TEXTIN_APP_ID / TEXTIN_SECRET_CODE 都留空时走免费接口，填了走付费接口。
+    doc_parser: str = Field("textin", alias="DOC_PARSER")
+    textin_app_id: str = Field("", alias="TEXTIN_APP_ID")
+    textin_secret_code: str = Field("", alias="TEXTIN_SECRET_CODE")
+    textin_timeout: float = Field(180.0, alias="TEXTIN_TIMEOUT")
+
+    @field_validator("doc_parser", mode="before")
+    @classmethod
+    def _blank_doc_parser_default(cls, value):
+        """`.env` 里 DOC_PARSER= 留空时按默认 textin 处理。"""
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "textin"
+        return value
+
     @field_validator("enabled", mode="before")
     @classmethod
     def _blank_means_default(cls, value):
