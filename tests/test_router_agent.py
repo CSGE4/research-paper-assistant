@@ -97,6 +97,8 @@ def make_router(intent, chat_pieces=None, history=None):
         retrieval_agent=retrieval,
         chat_model=chat,
         intent_classifier=classifier,
+        # 输出权限校验注入桩：本文件保持离线，不打开向量库
+        output_checker=lambda answer, user_level: (True, ""),
     )
     return router, retrieval, chat, classifier
 

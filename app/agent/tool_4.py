@@ -1,12 +1,19 @@
-def list_documents():
-    """列出本地文献库里有哪些文献（文件名、标题、页数）。
+from langgraph.prebuilt import ToolRuntime
+
+from app.rag.permission import normalize_user_level
+
+
+def list_documents(runtime: ToolRuntime):
+    """列出本地文献库里当前可访问的文献（文件名、标题、页数）。
        不知道库里有什么、或者要覆盖多篇文献时，先调用这个再检索。
     """
-    # 通过检索门面取未过期文档，与页面和 API 共用同一套期限判断。
-    from app.rag.vctor import vctor_story_search
-    docs = vctor_story_search().get_structured_all()
+    # 通过检索门面取未过期、且当前访问等级可见的文档，与页面和 API 共用同一套判断。
+    from app.rag.vctor import default_vctor
+    context = getattr(runtime, "context", None) or {}
+    user_level = normalize_user_level(context.get("user_level"))
+    docs = default_vctor().get_structured_all(user_level=user_level)
     if not docs:
-        return "本地文献库是空的，一篇文献都没有。"
+        return "本地文献库是空的，当前权限下没有可访问的文献。"
     lines = []
     for name in sorted(docs):
         info = docs.get(name) or {}

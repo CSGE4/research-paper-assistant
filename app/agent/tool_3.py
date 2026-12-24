@@ -1,4 +1,5 @@
 from langgraph.prebuilt import ToolRuntime
+from app.rag.permission import normalize_user_level
 from app.rag.rag import Rag
 from app.rag.search_budget import over_budget
 from app.agent.tool_5 import plan_queries
@@ -33,7 +34,10 @@ def local_search(query:str, runtime: ToolRuntime):
     except Exception as e:
         print("语言判断失败，退回单路检索：%s" % e)
         search_queries=[query]
-    result=rag_instance.get_answer(query,search_queries=search_queries)
+    # 提问者的访问等级由调用方经 context 传进来（和 use_web 同一机制），不传按 public
+    context = getattr(runtime, "context", None) or {}
+    user_level = normalize_user_level(context.get("user_level"))
+    result=rag_instance.get_answer(query,search_queries=search_queries,user_level=user_level)
 
     # 模型只认文本，所以把 dict 拼成字符串。
     # 来源行固定成「检索文件来源以及页码：...」这个格式，

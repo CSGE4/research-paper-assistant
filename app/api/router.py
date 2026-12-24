@@ -41,6 +41,7 @@ import functools
 import json
 import re
 import threading
+import typing
 import uuid
 
 from fastapi import APIRouter, Header, HTTPException
@@ -119,8 +120,9 @@ def _events(req, thread_id):
             # config 里的 thread_id 决定接哪段记忆，和 /chat 的身份必须一致
             config={"configurable": {"thread_id": thread_id}},
             # context 是这一轮的行为开关，use_web 会被 pick_prompt 读走，
-            # 决定用「只查库」还是「允许联网」那套提示词
-            context={"use_web": req.use_web},
+            # 决定用「只查库」还是「允许联网」那套提示词；
+            # user_level 会被检索工具和输出校验读走，决定能看哪些权限的文档
+            context={"use_web": req.use_web, "user_level": req.user_level},
             stream_mode="messages",
         ):
             # 只取 model 节点：工具节点的内容（检索到的原文块）不是给用户看的
@@ -172,7 +174,7 @@ def _search_service():
     所以绝对不能在每次请求里新建。
     """
     from app.rag import vctor
-    return vctor.vctor_story_search()
+    return vctor.default_vctor()
 
 
 @functools.lru_cache(maxsize=1)
@@ -258,15 +260,16 @@ def health():
 
 
 @router.get("/documents", summary="库里有哪些文献")
-def documents():
-    """读取结构化结果和 Chroma metadata，只列未过期文档，不调生成模型。
+def documents(user_level: typing.Literal["public", "member", "internal"] = "public"):
+    """读取结构化结果和 Chroma metadata，只列未过期、且当前访问权限可见的文档，不调生成模型。
 
-    和 /health 一样会初始化检索层；过期文档只是不展示，不会在这里物理删除。
+    和 /health 一样会初始化检索层；过期或权限不足的文档只是不展示，不会在这里物理删除。
+    user_level 是查询参数（public / member / internal），不传按 public 处理。
 
     返回里 title 可能为 None：结构化抽取认不出的标题就是 None，
     不要当成空字符串——前端据此决定要不要显示标题。
     """
-    docs = _search_service().get_structured_all()
+    docs = _search_service().get_structured_all(user_level=user_level)
     items = []
     for name in sorted(docs):
         info = docs.get(name) or {}
@@ -303,7 +306,7 @@ def search(req: SearchRequest):
       detail 里带上异常类型，方便区分是网络问题还是代码问题。
     """
     try:
-        hits = _search_service().result_search(req.query, k=req.k)
+        hits = _search_service().result_search(req.query, k=req.k, user_level=req.user_level)
     except Exception as e:
         raise HTTPException(status_code=502, detail="检索失败：%s: %s" % (type(e).__name__, e))
 
@@ -673,7 +676,7 @@ def chat(req: ChatRequest):
     # 但 schemas 里已经把空串挡在 422 了，所以这里实际只会是 None 触发。
     thread_id = req.thread_id or _new_thread_id()
     try:
-        answer = ask(req.question, thread_id, use_web=req.use_web)
+        answer = ask(req.question, thread_id, use_web=req.use_web, user_level=req.user_level)
     except Exception as e:
         raise HTTPException(
             status_code=502,

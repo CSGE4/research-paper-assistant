@@ -45,6 +45,19 @@ if "history" not in st.session_state:
 with st.sidebar:
     st.caption("当前会话：" + st.session_state["thread_id"])
 
+    # 访问权限：只影响本轮提问能检索到哪些权限的文献，不是身份认证
+    level_label = st.selectbox(
+        "访问权限",
+        ["公用（public）", "会员（member）", "内部（internal）"],
+        index=0,
+        help="只能检索和看到权限不高于该等级的未过期文献，默认为公用。",
+    )
+    user_level = {
+        "公用（public）": "public",
+        "会员（member）": "member",
+        "内部（internal）": "internal",
+    }[level_label]
+
     # 联网开关，默认关。关着的时候提示词里没有联网那段规则；
     # 打开之后这同一个智能体会拿到 main_prompt + web_prompt（见 promot.py）
     use_web = st.toggle(
@@ -109,8 +122,9 @@ if question:
             for chunk, meta in get_agent().stream(
                 {"messages": [HumanMessage(question)]},
                 config=cfg,
-                # 开关从这里传进 agent：pick_prompt 读它决定用哪套提示词
-                context={"use_web": use_web},
+                # 开关从这里传进 agent：pick_prompt 读它决定用哪套提示词；
+                # user_level 供检索工具筛选权限、输出校验做最后一道拦截
+                context={"use_web": use_web, "user_level": user_level},
                 stream_mode="messages",
             ):
                 node = meta.get("langgraph_node")
@@ -179,7 +193,7 @@ if question:
                 result = get_agent().invoke(
                     {"messages": [HumanMessage(question)]},
                     config=cfg,
-                    context={"use_web": use_web},
+                    context={"use_web": use_web, "user_level": user_level},
                 )
                 answer = result["messages"][-1].content
                 # 有的模型会把 content 返回成列表（分段内容），这里统一转成字符串

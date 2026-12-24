@@ -1,4 +1,7 @@
+from langgraph.prebuilt import ToolRuntime
+
 from app.extract.translation import Translator
+from app.rag.permission import normalize_user_level
 
 # 这是交给智能体的两个工具之一：翻译。另一个是 tool_3 的本地检索。
 #
@@ -13,11 +16,12 @@ from app.extract.translation import Translator
 translator = None
 
 
-def translate_paper(filename: str, section: str = ""):
+def translate_paper(filename: str, runtime: ToolRuntime, section: str = ""):
     """把本地文献按章节翻译成中文，返回中文译文（含节标题和页码）。
 
     仅当用户明确要求「翻译 / 译成中文 / 中文版」时使用。
     用户问内容、问含义时不要用本工具，改用 local_search —— 本工具只给译文，不给结论。
+    只能翻译当前访问权限可见、且未过期的文献。
 
     Args:
         filename: 论文文件名，必须与库中一致，如 1706.03762v1.pdf。
@@ -28,6 +32,18 @@ def translate_paper(filename: str, section: str = ""):
     global translator
     if translator is None:
         translator = Translator()
+
+    # 权限筛选：翻译是绕过检索直接读原文的入口，必须按当前访问等级校验；
+    # 无权 / 已过期 / 不存在统一一句口径，报错里只列当前可访问的文献，不泄漏无权文献是否存在。
+    from app.rag.vctor import default_vctor
+    context = getattr(runtime, "context", None) or {}
+    user_level = normalize_user_level(context.get("user_level"))
+    vctor = default_vctor()
+    if vctor.get_structured_designate(filename, user_level=user_level) is None:
+        allowed = sorted(vctor.get_structured_all(user_level=user_level))
+        return "翻译失败：文献不存在、已过期，或当前权限无法访问该文献。当前可访问的文献：%s" % (
+            "、".join(allowed) or "无"
+        )
 
     # 不传节标题就等于要翻整篇，26 节一次返回会撑爆上下文，这里直接拦掉。
     # 拦成一句中文提示而不是抛异常：模型看到这句话会自己改成按节调用。

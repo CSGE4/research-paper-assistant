@@ -12,10 +12,11 @@ ask() 目前只有测试脚本在调（tests/ 下），但它是正式代码，�
 from langchain.messages import HumanMessage
 
 from app.agent.agent import main_agent
+from app.rag.permission import DEFAULT_USER_LEVEL
 from app.rag.search_budget import LIMIT_NOTICE, is_refusal
 
 
-def ask(question, thread_id, use_web=False):
+def ask(question, thread_id, use_web=False, user_level=DEFAULT_USER_LEVEL):
     """非流式问答的唯一入口：跑一轮，把「撞上限」的原文换成人话。
 
     页面走的是 stream()，自己做了同样的替换（见 pages/app.py 里 is_refusal 那一行）。
@@ -27,11 +28,13 @@ def ask(question, thread_id, use_web=False):
     question：这一次问的话。
     thread_id：会话 id。同一个 id 会带上之前的对话记忆（存在 sqlite.db）。
     use_web：传给 pick_prompt，决定这一轮用哪套提示词（联网 / 只查库）。
+    user_level：提问者的访问权限（public / member / internal，默认 public），
+                经 context 传给意图路由、检索工具和输出校验。
     """
     result = main_agent.invoke(
         {"messages": [HumanMessage(question)]},
         config={"configurable": {"thread_id": thread_id}},
-        context={"use_web": use_web},
+        context={"use_web": use_web, "user_level": user_level},
     )
     text = result["messages"][-1].content
     if not isinstance(text, str):

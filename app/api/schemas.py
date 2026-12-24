@@ -109,6 +109,13 @@ class SearchRequest(RequestBase):
             "上限设 50 是因为融合前两路各取 Top-k，k 太大时 BM25 那路会明显变慢"
         ),
     )
+    user_level: Literal["public", "member", "internal"] = Field(
+        "public",
+        description=(
+            "提问者的访问权限：public 公用 / member 会员 / internal 内部，默认 public。"
+            "只返回权限不高于该等级的未过期文块"
+        ),
+    )
 
 
 class UploadRequest(RequestBase):
@@ -220,6 +227,14 @@ class ChatRequest(RequestBase):
         description=(
             "是否允许联网搜索，默认只查本地库。"
             "打开后遇到本地查不到的问题会去调 Tavily，需要 .env 里配 TAVILY_API_KEY"
+        ),
+    )
+
+    user_level: Literal["public", "member", "internal"] = Field(
+        "public",
+        description=(
+            "提问者的访问权限：public 公用 / member 会员 / internal 内部，默认 public。"
+            "检索只召回权限不高于该等级的未过期文档，模型回答输出也会按它做权限校验"
         ),
     )
 

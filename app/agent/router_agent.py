@@ -28,7 +28,13 @@ from langchain_core.messages import (
 
 from app.agent.intent_agent import IntentClassifier
 from app.agent.memory import get_clean_history
+from app.core.raglogging import log
 from app.core.settings import setting
+from app.rag.permission import (
+    DEFAULT_USER_LEVEL,
+    PERMISSION_BLOCK_NOTICE,
+    normalize_user_level,
+)
 
 
 CHAT_SYSTEM_PROMPT = """你是科研文献助手里的闲聊对话模块。
@@ -45,10 +51,14 @@ class RoutedAgent:
         retrieval_agent,
         chat_model: BaseChatModel,
         intent_classifier: IntentClassifier,
+        output_checker=None,
     ):
         self._retrieval_agent = retrieval_agent
         self._chat_model = chat_model
         self._intent_classifier = intent_classifier
+        # 输出权限校验器：(answer, user_level) -> (ok, reason)。
+        # 不传时默认走检索门面的 vctor.check_output()；离线测试可以注入桩，避免打开向量库。
+        self._output_checker = output_checker
 
     @staticmethod
     def _latest_question(inputs) -> str:
@@ -122,43 +132,133 @@ class RoutedAgent:
             content = str(content)
         return AIMessage(content=content)
 
+    # ── 权限：用户等级读取 + 输出校验（整条链路的最后一道门）────────────────
+    @staticmethod
+    def _user_level(context) -> str:
+        """从 context 取提问者访问等级，不传按 public（最小权限）。"""
+        return normalize_user_level((context or {}).get("user_level") or DEFAULT_USER_LEVEL)
+
+    @staticmethod
+    def _content_text(content) -> str:
+        if isinstance(content, str):
+            return content
+        return str(content or "")
+
+    @staticmethod
+    def _is_answer_chunk(chunk, meta) -> bool:
+        """只把模型最终正文计入答案：跳过工具节点和带 tool_call_chunks 的过渡语。"""
+        if (meta or {}).get("langgraph_node") != "model":
+            return False
+        if getattr(chunk, "tool_call_chunks", None):
+            return False
+        return True
+
+    def _check_output(self, answer, user_level):
+        """对模型输出做权限校验，返回 (ok, reason)。
+
+        校验器抛异常时保守拦截（fail closed），不放行未经校验的输出。
+        """
+        if not answer:
+            return True, ""
+        checker = self._output_checker
+        try:
+            if checker is None:
+                from app.rag.vctor import default_vctor
+                checker = default_vctor().check_output
+            ok, reason = checker(str(answer), user_level)
+            return bool(ok), str(reason or "")
+        except Exception as e:
+            log.warning("permission.check_failed", user_level=user_level,
+                        error="%s: %s" % (type(e).__name__, e))
+            return False, "checker_error"
+
+    def _gate_result(self, result, user_level):
+        """invoke 出口的输出校验：违规时把最后一条消息替换为统一拦截文案。"""
+        if not isinstance(result, dict):
+            return result
+        messages = list(result.get("messages") or [])
+        if not messages:
+            return result
+        ok, _ = self._check_output(self._content_text(getattr(messages[-1], "content", "")), user_level)
+        if ok:
+            return result
+        gated = dict(result)
+        gated["messages"] = [*messages[:-1], AIMessage(content=PERMISSION_BLOCK_NOTICE)]
+        return gated
+
+    def _blocked_chunk(self, route):
+        """流式出口被拦截时下发的唯一一块（与 model 节点协议一致）。"""
+        return AIMessageChunk(content=PERMISSION_BLOCK_NOTICE), {
+            "langgraph_node": "model",
+            "route": route,
+        }
+
     def invoke(self, inputs, config=None, context=None, **kwargs):
-        """同步路由：chat 直接回答；retrieval 原样交给检索 Agent。"""
+        """同步路由：chat 直接回答；retrieval 原样交给检索 Agent。
+
+        两条分支的回答在返回前都要过输出权限校验：违规时替换为统一拦截文案
+        （chat 分支把拦截后的文案写回记忆）。
+        """
         question = self._latest_question(inputs)
         history = self._history(inputs, config)
         intent = self._intent_classifier.classify(question, history=history)
+        user_level = self._user_level(context)
 
         if intent.needs_retrieval:
             # 输入、会话 id、联网开关及其他参数全部保持不变。
-            return self._retrieval_agent.invoke(
+            result = self._retrieval_agent.invoke(
                 inputs,
                 config=config,
                 context=context,
                 **kwargs,
             )
+            return self._gate_result(result, user_level)
 
         question_message = HumanMessage(content=question)
         raw_answer = self._chat_model.invoke(
             self._chat_messages(history, question_message)
         )
         answer_message = self._as_ai_message(raw_answer)
+        ok, _ = self._check_output(self._content_text(answer_message.content), user_level)
+        if not ok:
+            answer_message = AIMessage(content=PERMISSION_BLOCK_NOTICE)
         self._save_chat(config, question_message, answer_message)
         return {"messages": [*history, question_message, answer_message]}
 
     def stream(self, inputs, config=None, context=None, stream_mode="messages", **kwargs):
-        """流式路由，闲聊消息块沿用 model 节点名，兼容现有页面和 SSE。"""
+        """流式路由，闲聊消息块沿用 model 节点名，兼容现有页面和 SSE。
+
+        输出权限校验采用「先缓冲、校验通过再放行」：整段回答攒齐后过闸门，
+        违规时只下发拦截文案，原始内容一块都不往外吐。代价是回答不再逐字出现。
+        """
         question = self._latest_question(inputs)
         history = self._history(inputs, config)
         intent = self._intent_classifier.classify(question, history=history)
+        user_level = self._user_level(context)
 
         if intent.needs_retrieval:
-            yield from self._retrieval_agent.stream(
+            buffered = []
+            answer = ""
+            for chunk, meta in self._retrieval_agent.stream(
                 inputs,
                 config=config,
                 context=context,
                 stream_mode=stream_mode,
                 **kwargs,
-            )
+            ):
+                buffered.append((chunk, meta))
+                if self._is_answer_chunk(chunk, meta):
+                    answer += self._content_text(getattr(chunk, "content", ""))
+            ok, _ = self._check_output(answer, user_level)
+            if ok:
+                yield from buffered
+            else:
+                # 工具节点的消息不是模型正文（检索结果已按权限过滤），保留它们让页面的
+                # 检索计数与状态提示正常；模型正文一块都不下发，只给统一拦截文案。
+                for chunk, meta in buffered:
+                    if not self._is_answer_chunk(chunk, meta):
+                        yield chunk, meta
+                yield self._blocked_chunk("retrieval")
             return
 
         if stream_mode != "messages":
@@ -166,6 +266,7 @@ class RoutedAgent:
 
         question_message = HumanMessage(content=question)
         final_chunk = None
+        events = []
         for chunk in self._chat_model.stream(
             self._chat_messages(history, question_message)
         ):
@@ -176,10 +277,16 @@ class RoutedAgent:
                 chunk = AIMessageChunk(content=content)
             final_chunk = chunk if final_chunk is None else final_chunk + chunk
             # 页面和 FastAPI 原来只接收 model 节点的正文，这里保持同一协议。
-            yield chunk, {"langgraph_node": "model", "route": "chat"}
+            events.append((chunk, {"langgraph_node": "model", "route": "chat"}))
 
         if final_chunk is None:
             raise RuntimeError("闲聊模型没有返回内容")
 
-        answer_message = AIMessage(content=final_chunk.content)
+        ok, _ = self._check_output(self._content_text(final_chunk.content), user_level)
+        if ok:
+            yield from events
+            answer_message = AIMessage(content=final_chunk.content)
+        else:
+            yield self._blocked_chunk("chat")
+            answer_message = AIMessage(content=PERMISSION_BLOCK_NOTICE)
         self._save_chat(config, question_message, answer_message)

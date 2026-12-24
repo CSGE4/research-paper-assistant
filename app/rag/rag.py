@@ -1,5 +1,6 @@
 from langchain_core.output_parsers import StrOutputParser
 
+from app.rag.permission import DEFAULT_USER_LEVEL, normalize_user_level
 from app.rag.vctor import vctor_story_search
 from langchain_core.prompts import ChatPromptTemplate
 
@@ -98,7 +99,7 @@ class Rag:
             self.prompt|self.model|StrOutputParser()
         )
         return chain
-    def get_answer(self,query:str,search_queries=None):
+    def get_answer(self,query:str,search_queries=None,user_level=DEFAULT_USER_LEVEL):
         """检索 + 作答。返回 {"answer": 模型写的回答, "sources": {文件名: {页码}}}。
 
         关键设计：sources 是从【检索结果】里算的，不是从模型回答里解析的。
@@ -109,17 +110,23 @@ class Rag:
         不传或传 None 就是只用 query，和以前的行为完全一样。
         注意 prompt 里的 {input} 始终用 query（用户原话），不用译文——
         检索可以跨语言，作答还是要答给提问的人看。
+
+        user_level：提问者访问等级。检索阶段先按它过滤一次；合并结果后、拼上下文前
+        再调 recheck_hits 重读最新权限做二次校验，防止「检索之后权限被改」。
         """
+        level = normalize_user_level(user_level)
         retriever=self.vector_story
         queries=search_queries or [query]
         if len(queries)==1:
-            result=retriever.result_search(queries[0])
+            result=retriever.result_search(queries[0],user_level=level)
         else:
             # 多路时一路查一次，再交替合并
             per_route=[]
             for one_query in queries:
-                per_route.append(retriever.result_search(one_query))
+                per_route.append(retriever.result_search(one_query,user_level=level))
             result=_merge_search(per_route)
+        # 二次校验：输入模型前重读 Chroma 最新权限/期限，丢掉权限已变更的块
+        result=retriever.recheck_hits(result,user_level=level)
         sources=self.collection_source(result)
         # 每块前面加 [文件名 第N页]，一是让模型知道这段出自哪页可以被引用，
         # 二是让它在写"依据页码"时有可抄的东西，不用自己猜。

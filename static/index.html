@@ -106,6 +106,12 @@
   .conn.bad .dot { background: var(--err); box-shadow: 0 0 0 3px rgba(198, 40, 40, .14); }
   .conn.wait .dot { background: #d19a00; animation: pulse 1.1s infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
+  .level-pick { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+  .level-pick select {
+    height: 30px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line);
+    background: #fafbfe; font-size: 12.5px; color: var(--text-2);
+  }
+  .level-pick select:focus { outline: none; border-color: var(--accent-line); background: #fff; }
 
   /* ───────────────── 主区域 ───────────────── */
   main { flex: 1 1 auto; min-height: 0; position: relative; }
@@ -555,6 +561,14 @@
   <button class="conn wait" id="connPill" title="点击查看库状态">
     <span class="dot"></span><span id="connText">连接中…</span>
   </button>
+  <label class="level-pick" title="当前访问权限：只能检索和看到权限不高于该等级的未过期文献">
+    <span>访问权限</span>
+    <select id="userLevel">
+      <option value="public">公用 public</option>
+      <option value="member">会员 member</option>
+      <option value="internal">内部 internal</option>
+    </select>
+  </label>
 </header>
 
 <main>
@@ -661,7 +675,7 @@
       <div class="section-head">
         <div>
           <h2>文献库</h2>
-          <p>只展示未过期的文档；过期文档仅做逻辑隐藏，不会被物理删除。</p>
+          <p>只展示当前访问权限可见的未过期文档；过期或权限不足的文档仅做逻辑隐藏，不会被物理删除。</p>
         </div>
         <button class="btn small" id="reloadDocsBtn">刷新</button>
       </div>
@@ -854,8 +868,8 @@
     return { event: event, data: data };
   }
 
-  async function streamChat(question, useWeb, onEvent, signal) {
-    const body = { question: question, use_web: useWeb };
+  async function streamChat(question, useWeb, userLevel, onEvent, signal) {
+    const body = { question: question, use_web: useWeb, user_level: userLevel || 'public' };
     if (state.threadId) body.thread_id = state.threadId;
     let res;
     try {
@@ -1022,6 +1036,12 @@
     return err && (err.name === 'AbortError' || /aborted|abort/i.test(String(err.message || '')));
   }
 
+  /* 顶栏「访问权限」下拉：问答、检索调试、文献库三个页签统一从这里取当前等级 */
+  function currentLevel() {
+    const el = document.getElementById('userLevel');
+    return el ? el.value : 'public';
+  }
+
   async function handleSend(evt) {
     if (evt) evt.preventDefault();
     if (state.chatting) return;
@@ -1052,7 +1072,7 @@
     try {
       if (useStream) {
         let finalAnswer = null;
-        await streamChat(q, useWeb, function (event, data) {
+        await streamChat(q, useWeb, currentLevel(), function (event, data) {
           if (event === 'start') {
             if (data && data.thread_id) {
               state.threadId = data.thread_id;
@@ -1080,7 +1100,7 @@
         bubble.meta.textContent = '完成 · 用时 ' + fmtDuration(performance.now() - started) + (state.threadId ? ' · 会话 ' + state.threadId : '');
       } else {
         bubble.meta.textContent = '正在生成（同步接口，需等待全部生成完）…';
-        const body = { question: q, use_web: useWeb };
+        const body = { question: q, use_web: useWeb, user_level: currentLevel() };
         if (state.threadId) body.thread_id = state.threadId;
         const data = await api('/chat', { method: 'POST', body: body, signal: state.abortCtrl.signal });
         if (data && data.thread_id) {
@@ -1209,7 +1229,7 @@
     box.className = '';
     box.innerHTML = '<div class="loading" style="grid-column:1/-1">正在读取文献列表…</div>';
     try {
-      const data = await api('/documents');
+      const data = await api('/documents?user_level=' + encodeURIComponent(currentLevel()));
       state.docs = Array.isArray(data.documents) ? data.documents : [];
       state.docsLoaded = true;
       renderDocs();
@@ -1288,7 +1308,7 @@
     $('#searchMeta').textContent = '正在检索…';
     const t0 = performance.now();
     try {
-      const data = await api('/search', { method: 'POST', body: { query: query, k: k } });
+      const data = await api('/search', { method: 'POST', body: { query: query, k: k, user_level: currentLevel() } });
       renderHits(data, performance.now() - t0);
     } catch (err) {
       $('#searchMeta').textContent = '';
@@ -1590,6 +1610,12 @@
 
   /* ───────────── 库状态 / 后端地址 ───────────── */
   $('#reloadHealthBtn').addEventListener('click', checkHealth);
+
+  $('#userLevel').addEventListener('change', function () {
+    state.docsLoaded = false;
+    state.docs = [];
+    if (state.tab === 'docs') loadDocs();
+  });
 
   $('#apiBaseInput').value = state.apiBase;
 
