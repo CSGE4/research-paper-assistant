@@ -2,7 +2,7 @@
 
 权限分三档，等级递增：public(0) < member(1) < internal(2)。
 用户等级 >= 文档等级才可见：public 只能看 public，member 能看 public + member，
-internal 全部可见。不传等级一律按 public（最小权限）处理。
+internal 全部可见。不传等级按默认档 member（第二档）处理；要最小权限请显式传 public。
 
 本模块只放纯规则，不 import 向量库 / 模型 / 配置，任何地方都可以放心引用：
     normalize_user_level  规范化用户等级，非法值直接报错
@@ -15,7 +15,7 @@ import re
 
 PERMISSION_LEVELS = {"public": 0, "member": 1, "internal": 2}
 PERMISSION_CHOICES = ("public", "member", "internal")
-DEFAULT_USER_LEVEL = "public"
+DEFAULT_USER_LEVEL = "member"
 
 # 输出校验命中时统一替换成的文案：只给结论，不透露具体是哪篇文档、哪句话
 PERMISSION_BLOCK_NOTICE = (
@@ -33,7 +33,7 @@ MIN_OVERLAP_CHARS = 16
 
 
 def normalize_user_level(user_level=None):
-    """空值按默认 public；非三档取值直接报错，不静默放行。"""
+    """空值按默认档（member，第二档）；非三档取值直接报错，不静默放行。"""
     if user_level is None or user_level == "":
         return DEFAULT_USER_LEVEL
     if not isinstance(user_level, str) or user_level not in PERMISSION_LEVELS:
@@ -49,10 +49,10 @@ def allowed_permissions(user_level=None):
 
 
 def can_access(doc_permission, user_level=None):
-    """文档权限不高于用户等级才可见；缺失按 public；未知权限一律不可见。"""
+    """文档权限不高于用户等级才可见；文档权限缺失按 member；未知权限一律不可见。"""
     level = normalize_user_level(user_level)
     if doc_permission is None or doc_permission == "":
-        doc_permission = "public"
+        doc_permission = "member"
     rank = PERMISSION_LEVELS.get(doc_permission)
     if rank is None:
         return False

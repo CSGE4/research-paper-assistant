@@ -63,8 +63,8 @@ def new_stub():
 
 # ───────────────────────── 1. 权限规则 ─────────────────────────
 def test_levels():
-    assert P.normalize_user_level(None) == "public"
-    assert P.normalize_user_level("") == "public"
+    assert P.normalize_user_level(None) == "member"
+    assert P.normalize_user_level("") == "member"
     assert P.normalize_user_level("member") == "member"
     try:
         P.normalize_user_level("admin")
@@ -79,7 +79,7 @@ def test_levels():
     assert not P.can_access("member", "public")
     assert P.can_access("member", "member") and P.can_access("member", "internal")
     assert not P.can_access("internal", "member")
-    assert P.can_access(None, "public")  # 缺失按 public
+    assert P.can_access(None, "member") and not P.can_access(None, "public")  # 缺失按默认 member
     assert not P.can_access("secret", "internal")  # 未知权限一律不可见
     print("1. 权限等级与 can_access ✓")
 
@@ -402,10 +402,10 @@ def test_output_gate():
     assert res["messages"][-1].content == P.PERMISSION_BLOCK_NOTICE
     assert seen[-1] == ("SECRET 泄露内容", "member")
 
-    # 不传 user_level → 按 public 传给校验器
+    # 不传 user_level → 按默认 member 传给校验器
     router, _, _ = make_router("retrieval", "正常回答", checker)
     router.invoke(inputs, config=CONFIG, context={"use_web": False})
-    assert seen[-1][1] == "public"
+    assert seen[-1][1] == "member"
 
     # 检索流式：违规 → 只下发一块拦截文案，原始内容不出现
     router, _, _ = make_router("retrieval", "SECRET 泄露内容")
@@ -468,9 +468,9 @@ def test_tools_pass_user_level():
         out = tool_3.local_search("问题", runtime)
         assert fake_rag.received == ("问题", ["问题"], "member"), fake_rag.received
         assert "a.pdf" in out
-        runtime_public = SimpleNamespace(context={}, state={"messages": []})
-        tool_3.local_search("问题", runtime_public)
-        assert fake_rag.received[2] == "public", fake_rag.received
+        runtime_default = SimpleNamespace(context={}, state={"messages": []})
+        tool_3.local_search("问题", runtime_default)
+        assert fake_rag.received[2] == "member", fake_rag.received
     finally:
         tool_3.rag_instance = old_rag
 

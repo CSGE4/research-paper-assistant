@@ -110,9 +110,9 @@ class SearchRequest(RequestBase):
         ),
     )
     user_level: Literal["public", "member", "internal"] = Field(
-        "public",
+        "member",
         description=(
-            "提问者的访问权限：public 公用 / member 会员 / internal 内部，默认 public。"
+            "提问者的访问权限：public 公用 / member 会员 / internal 内部，默认 member（第二档）。"
             "只返回权限不高于该等级的未过期文块"
         ),
     )
@@ -129,7 +129,7 @@ class UploadRequest(RequestBase):
     filename: str = Field(..., min_length=1, description="PDF 文件名，只取最后一段，必须以 .pdf 结尾")
     content: str = Field(..., min_length=1, description="PDF 文件的 base64 编码（不含 data: 前缀也可）")
     permission: Literal["public", "member", "internal"] = Field(
-        "public", description="文档权限：public 公用 / member 会员 / internal 内部"
+        "member", description="文档权限：public 公用 / member 会员 / internal 内部，默认 member（第二档）"
     )
     time: str | None = Field(
         None,
@@ -231,9 +231,9 @@ class ChatRequest(RequestBase):
     )
 
     user_level: Literal["public", "member", "internal"] = Field(
-        "public",
+        "member",
         description=(
-            "提问者的访问权限：public 公用 / member 会员 / internal 内部，默认 public。"
+            "提问者的访问权限：public 公用 / member 会员 / internal 内部，默认 member（第二档）。"
             "检索只召回权限不高于该等级的未过期文档，模型回答输出也会按它做权限校验"
         ),
     )

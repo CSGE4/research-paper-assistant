@@ -49,8 +49,8 @@ with st.sidebar:
     level_label = st.selectbox(
         "访问权限",
         ["公用（public）", "会员（member）", "内部（internal）"],
-        index=0,
-        help="只能检索和看到权限不高于该等级的未过期文献，默认为公用。",
+        index=1,
+        help="只能检索和看到权限不高于该等级的未过期文献，默认为会员（第二档）。",
     )
     user_level = {
         "公用（public）": "public",

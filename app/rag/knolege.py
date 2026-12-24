@@ -74,7 +74,7 @@ def metadata_with_defaults(metadata):
             expiry = "1970-01-01"
             log.warning("metadata.legacy_expiry_unknown", source=result.get("source"))
     result["time"] = normalize_expiry(expiry, base_date)
-    result["permission"] = normalize_permission(result.get("permission") or "public")
+    result["permission"] = normalize_permission(result.get("permission") or "member")
     return result
 
 
@@ -187,7 +187,7 @@ class Knolege:
             Knolege.bm25_corpus = []
             Knolege.bm25_chunk_source = []
         Knolege._bm25_ready = True
-    def build_bm25(self,new_texts,filename,page_nums,time=None,permission="public"):
+    def build_bm25(self,new_texts,filename,page_nums,time=None,permission="member"):
         """把新入库的块追加进 BM25，然后整份重建索引。
 
         写的是类属性（Knolege.xxx），所以检索用的那个实例立刻就能看到新块。
@@ -443,7 +443,7 @@ class Knolege:
                                    for i, m in zip(data["ids"], data["metadatas"])}
         return Knolege._lang_cache
 
-    def _save_to_all_db(self,filename:str,data,page_embedding,str_hashlib,time=None,permission="public"):
+    def _save_to_all_db(self,filename:str,data,page_embedding,str_hashlib,time=None,permission="member"):
         """公共入库：Chroma、摘要、md5、embeddings_dict、bm25统一写入"""
         expiry = normalize_expiry(time)
         permission = normalize_permission(permission)
@@ -497,7 +497,7 @@ class Knolege:
         # 直接改类属性：别的实例（检索用的那个单例）下一问就会跟着重算。
         Knolege._lang_cache = None
         return True, None, filename  # (入库是否成功，旧的文件名，新的文件名)
-    def upload_str_pdf(self,base64_str:str,filename:str,time=None,permission="public",
+    def upload_str_pdf(self,base64_str:str,filename:str,time=None,permission="member",
                        session=None,idempotency_key=None):
         """上传入口（对外）：带幂等保护地执行 _upload_str_pdf。
 
@@ -516,7 +516,7 @@ class Knolege:
                                          cache_key=cache_key),
         )
 
-    def _upload_str_pdf(self,base64_str:str,filename:str,time=None,permission="public",cache_key=None):
+    def _upload_str_pdf(self,base64_str:str,filename:str,time=None,permission="member",cache_key=None):
         """上传入口：从 base64 到"决定这篇该怎么处理"，中间不做任何入库写入。
 
         返回值有三种形态，页面（web.py）按类型分支，这是本函数最容易被误读的地方：
@@ -599,7 +599,7 @@ class Knolege:
             filename,data,page_embedding,str_hashlib,time=time,permission=permission)
         return result,old_file_name,new_file_name#(入库是否成功，旧的文件名，新的文件名)
 
-    def real_save_pdf(self,filename:str,base64_str:str=None,time=None,permission="public",
+    def real_save_pdf(self,filename:str,base64_str:str=None,time=None,permission="member",
                       session=None,idempotency_key=None):
         """写入入口（对外）：带幂等保护地执行 _real_save_pdf。
 
@@ -617,7 +617,7 @@ class Knolege:
             is_success=lambda result: result[0] is not None,
         )
 
-    def _real_save_pdf(self,filename:str,base64_str:str=None,time=None,permission="public",cache_key=None):#(在高相似度的情况下任然决定文档入库)
+    def _real_save_pdf(self,filename:str,base64_str:str=None,time=None,permission="member",cache_key=None):#(在高相似度的情况下任然决定文档入库)
         """用户已经决定"覆盖"或"都留"之后，才真正写库。
 
         优先用 temp_pdf 里那份解析结果，省一次解析和一次 embedding。

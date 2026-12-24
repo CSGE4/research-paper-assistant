@@ -117,9 +117,92 @@
   main { flex: 1 1 auto; min-height: 0; position: relative; }
   .panel { display: none; height: 100%; overflow: auto; padding: 28px 24px 40px; }
   .panel.active { display: block; }
-  .tab-chat.panel { padding: 0; display: none; flex-direction: column; overflow: hidden; }
+  .tab-chat.panel { padding: 0; display: none; flex-direction: row; overflow: hidden; }
   .tab-chat.panel.active { display: flex; }
   .inner { max-width: 920px; margin: 0 auto; }
+
+  /* ───────────────── 问答：左侧会话栏 ───────────────── */
+  .session-sidebar {
+    flex: 0 0 236px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--line);
+    background: #fbfcfe;
+  }
+  .session-sidebar-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px 10px 16px;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .session-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .session-item {
+    width: 100%;
+    text-align: left;
+    border: 1px solid transparent;
+    background: transparent;
+    border-radius: 8px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    color: var(--text);
+    transition: background .15s, border-color .15s;
+  }
+  .session-item:hover { background: var(--accent-weak); }
+  .session-item.active { background: var(--accent-weak); border-color: var(--accent-line); }
+  .session-item .s-title {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .session-item .s-preview {
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .session-item .s-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .session-empty {
+    padding: 14px 10px;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+    line-height: 1.7;
+  }
+  .chat-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
 
   .section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
   .section-head h2 { margin: 0 0 4px; font-size: 19px; letter-spacing: .2px; }
@@ -540,6 +623,9 @@
     .msg-body { max-width: 86%; }
     .composer-wrap { padding: 8px 12px 14px; }
     .search-form { flex-wrap: wrap; }
+    .session-sidebar { flex-basis: 132px; }
+    .session-sidebar-head { padding: 8px; flex-direction: column; align-items: stretch; }
+    .session-item .s-preview { display: none; }
   }
 </style>
 </head>
@@ -565,7 +651,7 @@
     <span>访问权限</span>
     <select id="userLevel">
       <option value="public">公用 public</option>
-      <option value="member">会员 member</option>
+      <option value="member" selected>会员 member</option>
       <option value="internal">内部 internal</option>
     </select>
   </label>
@@ -574,6 +660,17 @@
 <main>
   <!-- ═══════════ 问答 ═══════════ -->
   <section class="panel tab-chat active" id="tab-chat">
+    <aside class="session-sidebar">
+      <div class="session-sidebar-head">
+        <span>会话列表</span>
+        <button type="button" class="btn ghost small" id="sidebarNewChatBtn">＋ 新会话</button>
+      </div>
+      <div class="session-list" id="sessionList">
+        <div class="session-empty">正在加载会话…</div>
+      </div>
+    </aside>
+
+    <div class="chat-main">
     <div class="chat-toolbar">
       <div class="thread">会话 <code id="threadIdLabel">新会话</code></div>
       <div class="toolbar-right">
@@ -613,6 +710,7 @@
         <span>问答会调用大模型，返回通常需要十几秒</span>
       </div>
     </div>
+    </div>
   </section>
 
   <!-- ═══════════ 文档入库 ═══════════ -->
@@ -638,7 +736,7 @@
             <label for="upPermission">文档权限</label>
             <select class="field" id="upPermission">
               <option value="public">公用（public）</option>
-              <option value="member">会员（member）</option>
+              <option value="member" selected>会员（member）</option>
               <option value="internal">内部（internal）</option>
             </select>
           </div>
@@ -754,6 +852,8 @@
           <tbody>
             <tr><td><span class="method get">GET</span></td><td class="path">/health</td><td class="api-desc">存活检查 + 库状态</td><td class="api-cost">不花钱</td></tr>
             <tr><td><span class="method get">GET</span></td><td class="path">/documents</td><td class="api-desc">列出未过期文献</td><td class="api-cost">不花钱</td></tr>
+            <tr><td><span class="method get">GET</span></td><td class="path">/sessions</td><td class="api-desc">列出 sqlite.db 里的全部对话会话（标题 / 预览 / 时间）</td><td class="api-cost">只读检查点</td></tr>
+            <tr><td><span class="method get">GET</span></td><td class="path">/sessions/{thread_id}/messages</td><td class="api-desc">回放某个会话的历史问答（只含用户消息与最终回答）</td><td class="api-cost">只读检查点</td></tr>
             <tr><td><span class="method post">POST</span></td><td class="path">/upload</td><td class="api-desc">上传 PDF 入库（JSON + base64）；命中相似文档返回 pending</td><td class="api-cost">调 embedding，可能调模型</td></tr>
             <tr><td><span class="method post">POST</span></td><td class="path">/upload/confirm</td><td class="api-desc">相似文档三选一：overwrite / keep_both / cancel</td><td class="api-cost">写入时才花 embedding</td></tr>
             <tr><td><span class="method post">POST</span></td><td class="path">/search</td><td class="api-desc">只检索，返回 Top-k 文本块与分数</td><td class="api-cost">不花钱</td></tr>
@@ -781,6 +881,8 @@
     docs: [],
     docsLoaded: false,
     tab: 'chat',
+    sessions: [],
+    viewToken: 0,
   };
 
   /* 幂等键 / 会话 id 用的随机 id */
@@ -1032,6 +1134,121 @@
     };
   }
 
+  function appendAssistantText(text) {
+    const el = document.createElement('div');
+    el.className = 'msg assistant';
+    el.innerHTML =
+      '<div class="avatar">文</div>' +
+      '<div class="msg-body"><div class="bubble"></div><div class="meta"></div></div>';
+    el.querySelector('.bubble').innerHTML = renderRich(text);
+    el.querySelector('.meta').textContent = '历史记录';
+    messagesInner.appendChild(el);
+    scrollToBottom();
+    return el;
+  }
+
+  /* ───────────── 会话列表（读 sqlite.db 检查点，可切换续聊） ───────────── */
+  function fmtSessionTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  function renderSessionList() {
+    const box = $('#sessionList');
+    if (!box) return;
+    if (!state.sessions.length) {
+      box.innerHTML = '<div class="session-empty">还没有历史会话<br>提问一次后会自动出现在这里</div>';
+      return;
+    }
+    box.innerHTML = state.sessions.map(function (s, i) {
+      const active = state.threadId && s.thread_id === state.threadId;
+      return (
+        '<button type="button" class="session-item' + (active ? ' active' : '') + '" data-idx="' + i + '" title="' + esc(s.thread_id) + '">' +
+          '<span class="s-title">' + esc(s.title || s.thread_id) + '</span>' +
+          '<span class="s-preview">' + esc(s.preview || '') + '</span>' +
+          '<span class="s-meta"><span>' + esc(fmtSessionTime(s.updated_at)) + '</span><span>' + esc(s.message_count) + ' 条</span></span>' +
+        '</button>'
+      );
+    }).join('');
+    $$('#sessionList .session-item').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const s = state.sessions[Number(btn.dataset.idx)];
+        if (s) openSession(s.thread_id);
+      });
+    });
+  }
+
+  async function loadSessions() {
+    try {
+      const data = await api('/sessions');
+      state.sessions = Array.isArray(data.sessions) ? data.sessions : [];
+      renderSessionList();
+    } catch (err) {
+      const box = $('#sessionList');
+      if (box) box.innerHTML = '<div class="session-empty">加载会话列表失败<br>' + esc(err && err.message ? err.message : String(err)) + '</div>';
+    }
+  }
+
+  function renderEmptyChat() {
+    messagesInner.innerHTML =
+      '<div class="empty-state" id="chatEmpty">' +
+        '<div class="big-mark">文</div>' +
+        '<h3>基于文献库，给你有出处的答案</h3>' +
+        '<p>回答只依据库里未过期的论文原文，并标注文件名与页码。</p>' +
+        '<div class="suggestions">' +
+          '<button class="suggestion" data-q="库里目前有哪些论文？">库里目前有哪些论文？</button>' +
+          '<button class="suggestion" data-q="LoRA 的秩 r 一般取多少？">LoRA 的秩 r 一般取多少？</button>' +
+          '<button class="suggestion" data-q="Transformer 是哪一年提出的？">Transformer 是哪一年提出的？</button>' +
+        '</div>' +
+      '</div>';
+    bindSuggestions();
+  }
+
+  async function openSession(threadId) {
+    if (!threadId) return;
+    if (state.chatting) {
+      if (!confirm('当前还有回答在生成，确定要中断并切换到其他会话吗？')) return;
+      if (state.abortCtrl) state.abortCtrl.abort();
+    }
+    state.threadId = threadId;
+    updateThreadLabel();
+    renderSessionList();
+    const token = ++state.viewToken;
+    messagesInner.innerHTML = '<div class="empty-state"><p>正在加载会话 ' + esc(threadId) + ' 的历史…</p></div>';
+    try {
+      const data = await api('/sessions/' + encodeURIComponent(threadId) + '/messages');
+      if (token !== state.viewToken) return;   // 加载期间又切了别的会话，丢弃这次结果
+      const msgs = Array.isArray(data.messages) ? data.messages : [];
+      messagesInner.innerHTML = '';
+      msgs.forEach(function (m) {
+        if (m.role === 'user') appendUserMessage(m.text);
+        else appendAssistantText(m.text);
+      });
+      if (!msgs.length) renderEmptyChat();
+      scrollToBottom();
+      input.focus();
+    } catch (err) {
+      if (token !== state.viewToken) return;
+      messagesInner.innerHTML = '<div class="err-box">回放会话失败：' + esc(err && err.message ? err.message : String(err)) + '</div>';
+    }
+  }
+
+  function startNewChat() {
+    if (state.chatting) {
+      if (!confirm('当前还有回答在生成，确定要中断并开启新会话吗？')) return;
+      if (state.abortCtrl) state.abortCtrl.abort();
+    }
+    state.threadId = null;
+    state.viewToken++;
+    updateThreadLabel();
+    renderEmptyChat();
+    renderSessionList();
+    input.focus();
+  }
+
   function isAbortError(err) {
     return err && (err.name === 'AbortError' || /aborted|abort/i.test(String(err.message || '')));
   }
@@ -1127,6 +1344,7 @@
       state.abortCtrl = null;
       updateComposerState();
       scrollToBottom();
+      loadSessions();   // 首轮问答后会多出新会话，刷新左侧列表（标题/预览/时间）
     }
   }
 
@@ -1144,27 +1362,8 @@
     if (state.abortCtrl) state.abortCtrl.abort();
   });
 
-  $('#newChatBtn').addEventListener('click', function () {
-    if (state.chatting) {
-      if (!confirm('当前还有回答在生成，确定要中断并开启新会话吗？')) return;
-      if (state.abortCtrl) state.abortCtrl.abort();
-    }
-    state.threadId = null;
-    updateThreadLabel();
-    messagesInner.innerHTML =
-      '<div class="empty-state" id="chatEmpty">' +
-        '<div class="big-mark">文</div>' +
-        '<h3>基于文献库，给你有出处的答案</h3>' +
-        '<p>回答只依据库里未过期的论文原文，并标注文件名与页码。</p>' +
-        '<div class="suggestions">' +
-          '<button class="suggestion" data-q="库里目前有哪些论文？">库里目前有哪些论文？</button>' +
-          '<button class="suggestion" data-q="LoRA 的秩 r 一般取多少？">LoRA 的秩 r 一般取多少？</button>' +
-          '<button class="suggestion" data-q="Transformer 是哪一年提出的？">Transformer 是哪一年提出的？</button>' +
-        '</div>' +
-      '</div>';
-    bindSuggestions();
-    input.focus();
-  });
+  $('#newChatBtn').addEventListener('click', startNewChat);
+  $('#sidebarNewChatBtn').addEventListener('click', startNewChat);
 
   function bindSuggestions() {
     $$('.suggestion').forEach(function (btn) {
@@ -1633,6 +1832,7 @@
   updateThreadLabel();
   updateComposerState();
   checkHealth();
+  loadSessions();
 })();
 </script>
 </body>

@@ -221,6 +221,44 @@ def _new_thread_id():
 #   POST /chat        同步问答，等完整回答        花钱
 #   POST /chat/stream 流式问答（SSE）             花钱
 # ══════════════════════════════════════════════════════════════════
+@router.get("/sessions", summary="列出所有对话会话")
+def list_sessions():
+    """列出 sqlite.db 检查点里的全部对话线程，按最近更新时间倒序。
+
+    每条给出 thread_id、最后更新时间、消息数、首个问题（标题）和最后一条预览；
+    只读检查点，不触发检索，也不改库。前端「问答」页左侧会话栏用它绘制列表。
+    """
+    from app.chat_sessions import list_sessions as read_sessions
+    try:
+        items = read_sessions()
+    except Exception as e:
+        raise HTTPException(
+            status_code=502,
+            detail="读取会话列表失败：%s: %s" % (type(e).__name__, e),
+        )
+    return {"count": len(items), "sessions": items}
+
+
+@router.get("/sessions/{thread_id}/messages", summary="回放某个会话的历史问答")
+def session_messages(thread_id: str):
+    """按顺序返回某个 thread_id 的干净历史（只含用户消息和最终回答）。
+
+    返回 {thread_id, count, messages: [{role, text}]}；线程不存在或没有问答时 404。
+    拿到 thread_id 后前端把它填回 thread_id 继续提问，就能续接该会话的记忆。
+    """
+    from app.chat_sessions import get_session_messages
+    try:
+        messages = get_session_messages(thread_id)
+    except Exception as e:
+        raise HTTPException(
+            status_code=502,
+            detail="读取会话历史失败：%s: %s" % (type(e).__name__, e),
+        )
+    if not messages:
+        raise HTTPException(status_code=404, detail="会话不存在或没有可回放的历史消息")
+    return {"thread_id": thread_id, "count": len(messages), "messages": messages}
+
+
 @router.get("/", include_in_schema=False)
 def index():
     """根路径直接送去交互文档，访问 127.0.0.1:8000 不至于看到一片 404。
@@ -260,11 +298,11 @@ def health():
 
 
 @router.get("/documents", summary="库里有哪些文献")
-def documents(user_level: typing.Literal["public", "member", "internal"] = "public"):
+def documents(user_level: typing.Literal["public", "member", "internal"] = "member"):
     """读取结构化结果和 Chroma metadata，只列未过期、且当前访问权限可见的文档，不调生成模型。
 
     和 /health 一样会初始化检索层；过期或权限不足的文档只是不展示，不会在这里物理删除。
-    user_level 是查询参数（public / member / internal），不传按 public 处理。
+    user_level 是查询参数（public / member / internal），不传按默认 member（第二档）处理。
 
     返回里 title 可能为 None：结构化抽取认不出的标题就是 None，
     不要当成空字符串——前端据此决定要不要显示标题。
@@ -610,7 +648,7 @@ def upload_confirm(
                     task["new_filename"],
                     task["content"],
                     time=task.get("time"),
-                    permission=task.get("permission", "public"),
+                    permission=task.get("permission", "member"),
                     session=sess,
                     idempotency_key="%s:real_save_pdf" % key,
                 )

@@ -253,7 +253,7 @@ file=st.file_uploader(
     type=["pdf","txt","csv"],
     accept_multiple_files=False,
 )
-permission_label = st.selectbox("文档权限", ["公用", "会员", "内部"])
+permission_label = st.selectbox("文档权限", ["公用", "会员", "内部"], index=1)
 permission = {"公用": "public", "会员": "member", "内部": "internal"}[permission_label]
 expiry_mode = st.selectbox("存储期限", ["默认（7天）", "指定过期时间", "永久"])
 if expiry_mode == "指定过期时间":
