@@ -322,6 +322,54 @@ def documents(user_level: typing.Literal["public", "member", "internal"] = "memb
     return {"count": len(items), "documents": items}
 
 
+def _field_value(info, key, default):
+    """结构化结果里的 title / authors / abstract / keywords 是 {"value": ...} 包装。"""
+    field = info.get(key)
+    if isinstance(field, dict):
+        return field.get("value", default)
+    return default if field is None else field
+
+
+@router.get("/documents/{name}/structured", summary="某篇文献的结构化抽取结果")
+def document_structured(
+    name: str,
+    user_level: typing.Literal["public", "member", "internal"] = "member",
+):
+    """读取某篇未过期、且当前访问权限可见文献的结构化结果（给控制台「查看结构」用）。
+
+    复用 get_structured_designate 的过期 + 权限过滤：不存在、已过期或无权一律 404，
+    不泄露文档是否存在。只返回展示需要的字段，不带 pages / sections / figures 等大块；
+    不调生成模型，但和 /documents 一样会初始化检索层。
+    """
+    info = _search_service().get_structured_designate(name, user_level=user_level)
+    if not info:
+        raise HTTPException(status_code=404, detail="文献不存在、已过期或当前访问权限不可见")
+    headings = info.get("headings") or {}
+    references = info.get("references") or {}
+    return {
+        "name": name,
+        "title": (_field_value(info, "title", "") or "").strip(),
+        "authors": _field_value(info, "authors", []) or [],
+        "abstract": _field_value(info, "abstract", "") or "",
+        "keywords": _field_value(info, "keywords", []) or [],
+        "page_count": info.get("page_count"),
+        "time": info.get("time"),
+        "permission": info.get("permission"),
+        "headings": headings.get("tree") or [],
+        "tables": info.get("tables") or [],
+        "formulas": info.get("formulas") or [],
+        "references": {
+            "count": references.get("count") or 0,
+            "items": references.get("items") or [],
+        },
+        "appendices": info.get("appendices") or [],
+        "warnings": info.get("warnings") or [],
+        "extract_source": info.get("extract_source") or {},
+        "field_details": info.get("field_details") or {},
+        "model_used": info.get("model_used"),
+    }
+
+
 @router.post("/search", summary="只检索，不生成回答")
 def search(req: SearchRequest):
     """两路召回 + 融合排序，返回 Top-k 文本块。

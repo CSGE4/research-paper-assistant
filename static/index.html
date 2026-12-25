@@ -419,6 +419,62 @@
   }
   .doc-foot { display: flex; align-items: center; gap: 6px; margin-top: 2px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--text-2); }
   .doc-foot .label { color: var(--muted); }
+  .doc-foot .doc-struct-btn { margin-left: auto; padding: 2px 10px; font-size: 12px; }
+
+  /* ───────────────── 文档结构化结果抽屉 ───────────────── */
+  .drawer-mask {
+    position: fixed; inset: 0; z-index: 60;
+    background: rgba(16, 24, 40, .38);
+  }
+  .doc-drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 61;
+    width: min(760px, 94vw);
+    background: var(--panel);
+    border-left: 1px solid var(--line);
+    box-shadow: -12px 0 36px rgba(16, 24, 40, .16);
+    display: flex; flex-direction: column;
+  }
+  .doc-drawer-head {
+    flex: 0 0 auto;
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--line);
+  }
+  .doc-drawer-head-main { flex: 1 1 auto; min-width: 0; }
+  .doc-drawer-head h3 { margin: 0 0 4px; font-size: 16px; line-height: 1.4; word-break: break-word; }
+  .doc-drawer-sub { color: var(--muted); font-family: var(--mono); font-size: 11.5px; word-break: break-all; }
+  .doc-drawer-body { flex: 1 1 auto; overflow: auto; padding: 18px 22px 36px; }
+  .doc-drawer-body .loading, .doc-drawer-body .empty-box { margin-top: 24px; }
+
+  .sd-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--muted); font-size: 12px; }
+  .sd-meta .sep { color: var(--line-strong); }
+  .sd-title { margin: 0 0 4px; font-size: 20px; line-height: 1.4; word-break: break-word; }
+  .sd-title.none { color: #9aa3b5; font-weight: 400; font-style: italic; font-size: 15px; }
+  .sd-authors { color: var(--text-2); font-size: 13px; margin-bottom: 14px; word-break: break-word; }
+  .sd-section { margin-top: 20px; }
+  .sd-section > h4 { margin: 0 0 8px; font-size: 13px; color: var(--text-2); letter-spacing: .02em; }
+  .sd-abstract { margin: 0; color: var(--text); font-size: 13.5px; line-height: 1.75; white-space: pre-wrap; word-break: break-word; }
+  .sd-keywords { color: var(--text-2); font-size: 13px; }
+  .sd-tree { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 12px; background: #fbfcfe; }
+  .sd-heading { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; font-size: 13px; line-height: 1.6; }
+  .sd-heading .sd-h-title { flex: 1 1 auto; word-break: break-word; }
+  .sd-heading.title { font-weight: 600; }
+  .sd-heading .sd-h-page { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .sd-table-card { border: 1px solid var(--line); border-radius: var(--radius-sm); margin-bottom: 10px; overflow: hidden; }
+  .sd-table-cap { padding: 8px 12px; background: #f8f9fc; border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--text-2); display: flex; justify-content: space-between; gap: 10px; }
+  .sd-table-cap .muted { color: var(--muted); white-space: nowrap; font-size: 12px; }
+  .sd-table-wrap { overflow: auto; max-height: 360px; }
+  .sd-table-wrap table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  .sd-table-wrap th, .sd-table-wrap td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; white-space: nowrap; }
+  .sd-table-wrap th { position: sticky; top: 0; background: #f8f9fc; font-weight: 600; color: var(--text-2); }
+  .sd-pre { margin: 0 0 8px; padding: 10px 12px; background: #f8f9fc; border: 1px solid var(--line); border-radius: var(--radius-sm); font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
+  .sd-list { margin: 0; padding-left: 20px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+  .sd-list li { margin-bottom: 3px; word-break: break-word; }
+  .sd-details { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 12px; margin-bottom: 10px; background: #fbfcfe; }
+  .sd-details summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
+  .sd-details .sd-pre { margin-top: 8px; background: var(--panel); }
+  .sd-muted { color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+  .sd-warn { color: var(--warn) !important; }
 
   .loading, .empty-box {
     color: var(--muted);
@@ -852,6 +908,7 @@
           <tbody>
             <tr><td><span class="method get">GET</span></td><td class="path">/health</td><td class="api-desc">存活检查 + 库状态</td><td class="api-cost">不花钱</td></tr>
             <tr><td><span class="method get">GET</span></td><td class="path">/documents</td><td class="api-desc">列出未过期文献</td><td class="api-cost">不花钱</td></tr>
+            <tr><td><span class="method get">GET</span></td><td class="path">/documents/{name}/structured</td><td class="api-desc">某篇文献的结构化抽取结果（标题树 / 表格 / 公式 / 参考文献）</td><td class="api-cost">不花钱</td></tr>
             <tr><td><span class="method get">GET</span></td><td class="path">/sessions</td><td class="api-desc">列出 sqlite.db 里的全部对话会话（标题 / 预览 / 时间）</td><td class="api-cost">只读检查点</td></tr>
             <tr><td><span class="method get">GET</span></td><td class="path">/sessions/{thread_id}/messages</td><td class="api-desc">回放某个会话的历史问答（只含用户消息与最终回答）</td><td class="api-cost">只读检查点</td></tr>
             <tr><td><span class="method post">POST</span></td><td class="path">/upload</td><td class="api-desc">上传 PDF 入库（JSON + base64）；命中相似文档返回 pending</td><td class="api-cost">调 embedding，可能调模型</td></tr>
@@ -865,6 +922,19 @@
     </div>
   </section>
 </main>
+
+<!-- 文档结构化结果抽屉（文献库卡片「查看结构」打开） -->
+<div class="drawer-mask hidden" id="docDrawerMask"></div>
+<aside class="doc-drawer hidden" id="docDrawer" role="dialog" aria-modal="true" aria-labelledby="docDrawerTitle">
+  <div class="doc-drawer-head">
+    <div class="doc-drawer-head-main">
+      <h3 id="docDrawerTitle">文档结构化结果</h3>
+      <div class="doc-drawer-sub" id="docDrawerSub"></div>
+    </div>
+    <button class="btn ghost small" id="docDrawerClose" type="button">关闭</button>
+  </div>
+  <div class="doc-drawer-body" id="docDrawerBody"></div>
+</aside>
 
 <script>
 (function () {
@@ -883,6 +953,7 @@
     tab: 'chat',
     sessions: [],
     viewToken: 0,
+    docDrawerToken: 0,
   };
 
   /* 幂等键 / 会话 id 用的随机 id */
@@ -971,7 +1042,7 @@
   }
 
   async function streamChat(question, useWeb, userLevel, onEvent, signal) {
-    const body = { question: question, use_web: useWeb, user_level: userLevel || 'public' };
+    const body = { question: question, use_web: useWeb, user_level: userLevel || 'member' };
     if (state.threadId) body.thread_id = state.threadId;
     let res;
     try {
@@ -1256,7 +1327,7 @@
   /* 顶栏「访问权限」下拉：问答、检索调试、文献库三个页签统一从这里取当前等级 */
   function currentLevel() {
     const el = document.getElementById('userLevel');
-    return el ? el.value : 'public';
+    return el ? el.value : 'member';
   }
 
   async function handleSend(evt) {
@@ -1417,7 +1488,9 @@
           '<div class="doc-top">' + permissionBadge(d.permission) + '<span class="doc-pages">' + pages + '</span></div>' +
           titleHtml +
           '<div class="doc-name">' + esc(d.name) + '</div>' +
-          '<div class="doc-foot"><span class="label">有效期至</span><span>' + timeText + '</span></div>' +
+          '<div class="doc-foot"><span class="label">有效期至</span><span>' + timeText + '</span>' +
+            '<button type="button" class="btn ghost small doc-struct-btn" data-name="' + esc(d.name) + '">查看结构</button>' +
+          '</div>' +
         '</article>'
       );
     }).join('');
@@ -1436,6 +1509,167 @@
       box.innerHTML = '<div class="err-box" style="grid-column:1/-1">读取失败：' + esc(err.message) + '</div>';
     }
   }
+
+  /* ───────────── 文档结构化结果抽屉（只读，走 /documents/{name}/structured） ───────────── */
+  function closeDocDrawer() {
+    state.docDrawerToken++;
+    $('#docDrawer').classList.add('hidden');
+    $('#docDrawerMask').classList.add('hidden');
+  }
+
+  async function openDocStructured(name) {
+    if (!name) return;
+    const body = $('#docDrawerBody');
+    const token = ++state.docDrawerToken;
+    $('#docDrawerTitle').textContent = '文档结构化结果';
+    $('#docDrawerSub').textContent = name;
+    $('#docDrawerMask').classList.remove('hidden');
+    $('#docDrawer').classList.remove('hidden');
+    body.innerHTML = '<div class="loading">正在读取结构化结果…</div>';
+    try {
+      const data = await api('/documents/' + encodeURIComponent(name) + '/structured?user_level=' + encodeURIComponent(currentLevel()));
+      if (token !== state.docDrawerToken) return;
+      renderStructured(data);
+    } catch (err) {
+      if (token !== state.docDrawerToken) return;
+      body.innerHTML = '<div class="err-box">读取结构化结果失败：' + esc(err && err.message ? err.message : String(err)) + '</div>';
+    }
+  }
+
+  function sdHeadingTree(tree) {
+    if (!tree || !tree.length) return '<div class="sd-muted">未识别到标题层级</div>';
+    return '<div class="sd-tree">' + tree.map(function (h) {
+      const lvl = Math.max(1, Math.min(6, Number(h.level) || 1));
+      const num = h.number ? esc(h.number) + ' ' : '';
+      const page = h.page != null ? '<span class="sd-h-page">p.' + esc(h.page) + '</span>' : '';
+      return '<div class="sd-heading' + (h.kind === 'title' ? ' title' : '') + '" style="padding-left:' + ((lvl - 1) * 16) + 'px">' +
+        '<span class="sd-h-title">' + num + esc(h.title || '') + '</span>' + page + '</div>';
+    }).join('') + '</div>';
+  }
+
+  function sdTable(tb) {
+    const cap = (tb && tb.caption) || '（无题注）';
+    const rows = (tb && Array.isArray(tb.rows)) ? tb.rows : [];
+    const header = (tb && Array.isArray(tb.header) && tb.header.length) ? tb.header : (rows[0] || []);
+    const bodyRows = rows.length > 1 ? rows.slice(1) : [];
+    const nRows = tb && tb.n_rows != null ? tb.n_rows : rows.length;
+    const nCols = tb && tb.n_cols != null ? tb.n_cols : header.length;
+    let html = '<div class="sd-table-card"><div class="sd-table-cap"><span>' + esc(cap) + '</span>' +
+      '<span class="muted">' + esc(nRows) + ' 行 × ' + esc(nCols) + ' 列</span></div>';
+    if (!bodyRows.length) {
+      html += '<div class="sd-muted" style="padding:8px 12px">仅识别到题注，未取到表格数据</div>';
+    } else {
+      html += '<div class="sd-table-wrap"><table><thead><tr>' +
+        header.map(function (c) { return '<th>' + esc(c == null ? '' : c) + '</th>'; }).join('') +
+        '</tr></thead><tbody>' +
+        bodyRows.map(function (row) {
+          return '<tr>' + header.map(function (_, i) {
+            return '<td>' + esc(row && row[i] != null ? row[i] : '') + '</td>';
+          }).join('') + '</tr>';
+        }).join('') +
+        '</tbody></table></div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function renderStructured(d) {
+    const parts = [];
+    const perm = d.permission;
+    const permText = PERMISSION_TEXT[perm] || perm || '未标注';
+    const permCls = PERMISSION_TEXT[perm] ? perm : 'internal';
+    const meta = ['<span class="badge ' + permCls + '">' + esc(permText) + '</span>'];
+    if (d.page_count != null) meta.push('<span>' + esc(d.page_count) + ' 页</span>');
+    if (d.time) meta.push('<span>有效期至 ' + esc(d.time) + '</span>');
+    if (d.model_used) meta.push('<span>补全模型 ' + esc(d.model_used) + '</span>');
+    parts.push('<div class="sd-meta">' + meta.join('<span class="sep">·</span>') + '</div>');
+
+    const title = (d.title || '').trim();
+    parts.push(title
+      ? '<h2 class="sd-title">' + esc(title) + '</h2>'
+      : '<h2 class="sd-title none">（未识别出标题）</h2>');
+    if (Array.isArray(d.authors) && d.authors.length) {
+      parts.push('<div class="sd-authors">作者：' + esc(d.authors.join('、')) + '</div>');
+    }
+    if (d.abstract) {
+      parts.push('<div class="sd-section"><h4>摘要</h4><p class="sd-abstract">' + esc(d.abstract) + '</p></div>');
+    }
+    if (Array.isArray(d.keywords) && d.keywords.length) {
+      parts.push('<div class="sd-section"><h4>关键词</h4><div class="sd-keywords">' + esc(d.keywords.join('、')) + '</div></div>');
+    }
+
+    parts.push('<div class="sd-section"><h4>文档结构</h4>' + sdHeadingTree(d.headings) + '</div>');
+
+    const tables = Array.isArray(d.tables) ? d.tables : [];
+    if (tables.length) {
+      parts.push('<div class="sd-section"><h4>表格（' + tables.length + '）</h4>' + tables.map(sdTable).join('') + '</div>');
+    }
+    const formulas = Array.isArray(d.formulas) ? d.formulas : [];
+    if (formulas.length) {
+      parts.push('<div class="sd-section"><h4>公式（' + formulas.length + '）</h4>' + formulas.map(function (f) {
+        const num = f && f.number ? '　(' + f.number + ')' : '';
+        return '<pre class="sd-pre">' + esc((f && f.value) || '') + esc(num) + '</pre>';
+      }).join('') + '</div>');
+    }
+    const refs = d.references || {};
+    const refItems = Array.isArray(refs.items) ? refs.items : [];
+    if (refItems.length) {
+      parts.push('<div class="sd-section"><h4>参考文献（' + esc(refs.count || refItems.length) + '）</h4>' +
+        '<ol class="sd-list">' + refItems.map(function (it) { return '<li>' + esc(it) + '</li>'; }).join('') + '</ol></div>');
+    }
+    const apps = Array.isArray(d.appendices) ? d.appendices : [];
+    if (apps.length) {
+      parts.push('<div class="sd-section"><h4>附录（' + apps.length + '）</h4>' + apps.map(function (ap) {
+        return '<details class="sd-details"><summary>' + esc((ap && ap.title) || '附录') + '</summary>' +
+          '<pre class="sd-pre">' + esc((ap && ap.content) || '') + '</pre></details>';
+      }).join('') + '</div>');
+    }
+    const warns = Array.isArray(d.warnings) ? d.warnings : [];
+    if (warns.length) {
+      parts.push('<div class="sd-section"><h4 class="sd-warn">⚠ 未能识别的字段（' + warns.length + '）</h4>' +
+        '<div class="sd-details">' + warns.map(function (w) { return '<div class="sd-muted">· ' + esc(w) + '</div>'; }).join('') + '</div></div>');
+    }
+
+    const src = d.extract_source || {};
+    const det = d.field_details || {};
+    const srcKeys = Object.keys(src);
+    if (srcKeys.length || d.model_used) {
+      const CN = { rule: '规则解析', model: '模型补全', both: '规则+模型一致', rejected_hallucination: '模型答案未通过核对，已丢弃' };
+      let sh = '<details class="sd-details"><summary>🔎 字段来源（可追溯）</summary>';
+      if (d.model_used) sh += '<div class="sd-muted" style="margin-top:6px">模型：' + esc(d.model_used) + '</div>';
+      srcKeys.forEach(function (f) {
+        const s = src[f];
+        let line;
+        if (f === 'model_error') {
+          line = '· 模型调用失败：' + s;
+        } else {
+          let extra = '';
+          const one = det[f] || {};
+          if (s === 'rejected_hallucination') extra = '（模型曾给出：' + (one.model || '') + '）';
+          else if (s === 'model' && one.rule) extra = '（规则原值：' + one.rule + '）';
+          line = '· ' + f + '：' + (CN[s] || s) + extra;
+        }
+        sh += '<div class="sd-muted">' + esc(line) + '</div>';
+      });
+      sh += '</details>';
+      parts.push('<div class="sd-section"><h4>字段来源</h4>' + sh + '</div>');
+    }
+
+    const body = $('#docDrawerBody');
+    body.innerHTML = parts.join('');
+    body.scrollTop = 0;
+  }
+
+  $('#docList').addEventListener('click', function (evt) {
+    const btn = evt.target && evt.target.closest ? evt.target.closest('.doc-struct-btn') : null;
+    if (!btn) return;
+    openDocStructured(btn.dataset.name || '');
+  });
+  $('#docDrawerClose').addEventListener('click', closeDocDrawer);
+  $('#docDrawerMask').addEventListener('click', closeDocDrawer);
+  document.addEventListener('keydown', function (evt) {
+    if (evt.key === 'Escape' && !$('#docDrawer').classList.contains('hidden')) closeDocDrawer();
+  });
 
   $('#reloadDocsBtn').addEventListener('click', loadDocs);
   $('#docFilter').addEventListener('input', renderDocs);
@@ -1811,6 +2045,7 @@
   $('#reloadHealthBtn').addEventListener('click', checkHealth);
 
   $('#userLevel').addEventListener('change', function () {
+    closeDocDrawer();
     state.docsLoaded = false;
     state.docs = [];
     if (state.tab === 'docs') loadDocs();

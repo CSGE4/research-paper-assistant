@@ -1,0 +1,13 @@
+# Streamlit 控制台主题：固定浅色，避免系统/浏览器处于暗色模式时，
+# Streamlit 组件按暗色主题渲染而页面 CSS 是浅色，出现黑底黑字 / 白底白字。
+# 配色与 FastAPI 控制台 static/index.html 对齐。
+[theme]
+base = "light"
+primaryColor = "#2340d8"
+backgroundColor = "#f4f6fa"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#1a2233"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false
